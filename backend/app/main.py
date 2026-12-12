@@ -114,9 +114,9 @@ def _extract_text_from_screenshots_gemini(
     *,
     api_key: str,
     model: str,
-    timeout_s: float = 4.0,
+    timeout_s: float = 15.0,
 ) -> str | None:
-    """Optional Gemini Flash multimodal OCR/extraction strictly in RAM (4s timeout)."""
+    """Optional Gemini Flash multimodal OCR/extraction strictly in RAM (15s timeout)."""
     if not api_key or httpx is None or not image_payloads:
         return None
     parts: list[dict[str, Any]] = [
@@ -143,12 +143,24 @@ def _extract_text_from_screenshots_gemini(
     }
     try:
         with httpx.Client(timeout=timeout_s) as client:
-            resp = client.post(endpoint, params={"key": api_key}, json=payload)
+            resp = client.post(
+                endpoint,
+                headers={"x-goog-api-key": api_key},
+                json=payload,
+            )
             resp.raise_for_status()
             data = resp.json()
-            text_out = data["candidates"][0]["content"]["parts"][0]["text"]
-            return str(text_out).strip() if text_out else None
-    except Exception:
+            parts_out = data["candidates"][0]["content"]["parts"]
+            text_out = "".join(p.get("text", "") for p in parts_out if not p.get("thought"))
+            return text_out.strip() or None
+    except Exception as exc:
+        import logging
+
+        logging.getLogger("mentorshield.gemini").warning(
+            "Gemini OCR failed (%s, http=%s)",
+            type(exc).__name__,
+            getattr(getattr(exc, "response", None), "status_code", None),
+        )
         return None
 
 
