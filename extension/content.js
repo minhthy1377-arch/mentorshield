@@ -41,7 +41,7 @@
     actionBtn.style.cssText =
       "margin-top:10px;padding:7px 12px;border:none;border-radius:8px;" +
       "background:#fde047;color:#0f172a;font-weight:700;font-size:12px;cursor:pointer;";
-    actionBtn.onclick = () => window.open(`${APP_BASE}${targetPath}`, "_blank", "noopener");
+    actionBtn.onclick = () => window.open(`${APP_BASE}${targetPath}`, "_blank", "noopener,noreferrer");
 
     banner.append(header, desc, actionBtn);
     document.body.appendChild(banner);

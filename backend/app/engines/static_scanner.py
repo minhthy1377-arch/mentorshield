@@ -28,9 +28,14 @@ PROTECTED_BRAND_DOMAINS = [
     "github.com",
     "vietcombank.com.vn",
     "techcombank.com.vn",
+    "hcmute.edu.vn",
     "hust.edu.vn",
     "uit.edu.vn",
 ]
+
+_PHISHING_PATH_RE = re.compile(
+    r"(?i)(ekyc|xac[-_]?minh[-_]?cccd|nhan[-_]?luong|kich[-_]?hoat[-_]?hop[-_]?dong|verify[-_]?card)"
+)
 
 _DOUBLE_EXT_RE = re.compile(
     r"(?i)\.(pdf|doc|docx|xls|xlsx|png|jpg|txt)\.(exe|scr|bat|cmd|ps1|vbs|js|lnk)$"
@@ -337,8 +342,8 @@ def scan_url(
     *,
     known_domains: dict[str, tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
-    """Validate URL via SSRF guard, inspect OAuth scopes, typosquatting, and known intel."""
-    clean_url = validate_public_url(url, resolve_dns=False)
+    """Validate URL via SSRF guard (including DNS-to-private-IP protection), inspect OAuth/typosquatting/eKYC."""
+    clean_url = validate_public_url(url, resolve_dns=True, allow_unresolved=True)
     parsed = urlparse(clean_url)
     hostname = (parsed.hostname or "").lower()
     etld = _extract_etld_plus_one(hostname)
@@ -393,6 +398,20 @@ def scan_url(
                     )
                     score += 75 if sev == "CRITICAL" else (45 if sev == "HIGH" else 20)
                     category = "OAUTH_PHISH"
+
+    # eKYC / salary verification trap path on untrusted domains
+    path_and_query = f"{parsed.path}?{parsed.query}"
+    if etld not in PROTECTED_BRAND_DOMAINS and _PHISHING_PATH_RE.search(path_and_query):
+        findings.append(
+            {
+                "severity": "HIGH",
+                "rule_id": "SUSPICIOUS_EKYC_PHISHING_PATH",
+                "detail": f"Đường dẫn '{parsed.path}' có dấu hiệu trang eKYC / nhận lương giả mạo.",
+            }
+        )
+        score += 40
+        if category == "CLEAN":
+            category = "MULE_PORTAL"
 
     risk_score = min(100, score)
     if risk_score >= 75:

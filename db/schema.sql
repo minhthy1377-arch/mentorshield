@@ -81,11 +81,22 @@ CREATE TABLE IF NOT EXISTS longcon_playbooks (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 6. Nhat ky phong thu cua chinh he thong (Prompt Injection, Zip Bomb, SSRF, Rate Limit)
+-- 6. Nhat ky phong thu cua chinh he thong (Prompt Injection, Zip Bomb, SSRF, Rate Limit, Upload, Buddy Alert)
 CREATE TABLE IF NOT EXISTS security_audit_logs (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    event_type VARCHAR(32) NOT NULL CHECK (
-        event_type IN ('PROMPT_INJECTION', 'ZIP_BOMB', 'ZIP_SLIP', 'SSRF_BLOCKED', 'RATE_LIMIT')
+    event_type VARCHAR(48) NOT NULL CHECK (
+        event_type IN (
+            'PROMPT_INJECTION_BLOCKED',
+            'SSRF_BLOCKED',
+            'ZIP_BOMB_BLOCKED',
+            'RATE_LIMIT_HIT',
+            'BUDDY_ALERT_SENT',
+            'INVALID_UPLOAD_BLOCKED',
+            'PROMPT_INJECTION',
+            'ZIP_BOMB',
+            'ZIP_SLIP',
+            'RATE_LIMIT'
+        )
     ),
     ip_hash VARCHAR(64) NOT NULL,
     details JSONB NOT NULL DEFAULT '{}'::jsonb,
