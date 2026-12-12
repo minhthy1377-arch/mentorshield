@@ -9,7 +9,10 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
+try:
+    import httpx
+except ImportError:  # pragma: no cover
+    httpx = None  # type: ignore[assignment]
 
 from app.security.injection_guard import (
     enforce_independent_crosscheck,
@@ -41,31 +44,67 @@ _PHASE_PATTERNS: dict[int, list[tuple[str, str]]] = {
     ],
     3: [
         ("chi tin tuong minh em", "Co lap bang dac quyen gia"),
+        ("chi tin tuong chon minh em", "Co lap bang dac quyen gia"),
         ("chi chon minh em", "Co lap bang dac quyen gia"),
         ("dung ke voi lop", "Co lap khoi ban be / lop hoc"),
+        ("dung noi voi lop", "Co lap khoi ban be / lop hoc"),
+        ("dung noi lop", "Co lap khoi ban be / lop hoc"),
         ("dung noi voi ai", "Co lap khoi nguoi than / co van"),
+        ("dung noi ai", "Co lap khoi nguoi than / co van"),
+        ("dung ke ban be", "Co lap khoi ban be / lop hoc"),
+        ("dung noi voi ban", "Co lap khoi ban be / lop hoc"),
+        ("dung ke voi gia dinh", "Co lap khoi gia dinh"),
+        ("dung chia se cho ai", "Co lap thong tin bat thuong"),
         ("giu kin", "Yeu cau giu bi mat bat thuong"),
         ("viec noi bo", "Gan mac viec noi bo de ngan kiem chung"),
+        ("suat noi bo", "Gan mac suat noi bo de tao ap luc doc quyen"),
+        ("suat rieng", "Gan mac suat rieng de co lap thong tin"),
         ("du an nuoc ngoai", "Dung mac du an nuoc ngoai de tang ap luc tin tuong"),
+        ("gap trong 15 phut", "Thuc ep thoi gian gap rut de ngan suy nghi"),
+        ("gap trong 10 phut", "Thuc ep thoi gian gap rut de ngan suy nghi"),
+        ("chot trong 15 phut", "Thuc ep chot gap de ngan kiem chung"),
+        ("chot trong 20 phut", "Thuc ep chot gap de ngan kiem chung"),
     ],
     4: [
         ("dung ten", "Yeu cau sinh vien dung ten tai khoan/phap nhan"),
         ("gan the", "Yeu cau gan the ca nhan vao tai khoan du an"),
         ("the ca nhan", "Yeu cau su dung the ca nhan cho giao dich du an"),
+        ("the tin dung ca nhan", "Yeu cau su dung the tin dung ca nhan cho du an"),
         ("mo tai khoan thanh toan", "Yeu cau mo tai khoan thanh toan / vi dien tu ho"),
+        ("mo tai khoan ngan hang", "Yeu cau mo tai khoan ngan hang cho du an la"),
+        ("mo vi thanh toan", "Yeu cau dung ten mo vi dien tu cho du an"),
+        ("mo the cho team", "Yeu cau mo the thanh toan ca nhan cho team"),
         ("tai khoan ads", "Yeu cau mo/gan the tai khoan Cloud-Ads"),
         ("chay ads", "Yeu cau gan the chay quang cao ho"),
+        ("chay cloud", "Yeu cau gan the chay Cloud/AWS ho"),
         ("nhan quy ho", "Dau hieu trung gian nhan/chuyen dong tien (Money Mule)"),
+        ("nhan quy du an ho", "Dau hieu trung gian nhan/chuyen dong tien (Money Mule)"),
+        ("nhan tien du an", "Dau hieu trung gian nhan tien du an ho (Money Mule)"),
         ("chuyen khoan ho", "Dau hieu trung gian chuyen tien ho"),
+        ("chuyen tiep ho", "Dau hieu trung gian chuyen tien ho (Money Mule)"),
+        ("chuyen ho anh", "Dau hieu trung gian chuyen tien ho (Money Mule)"),
+        ("chuyen sang doi tac ho", "Dau hieu trung gian chuyen tien sang doi tac (Money Mule)"),
         ("ekyc", "Yeu cau xac minh danh tinh eKYC cho tai khoan la"),
+        ("2 mat cccd", "Yeu cau chup 2 mat CCCD de xac minh/ekyc bat thuong"),
+        ("quay video khuon mat", "Yeu cau quay khuon mat liveness eKYC bat thuong"),
+        ("quay mat trai phai", "Yeu cau quay khuon mat liveness eKYC bat thuong"),
+        ("otp kich hoat", "Yeu cau gui/nhap ma OTP kich hoat tai khoan ho"),
+        ("gui ma otp", "Yeu cau gui ma OTP xac thuc cho nguoi khac"),
         ("quet qr", "Yeu cau quet QR xac minh / nhan tien bat thuong"),
         ("plugin noi bo", "Gui plugin/cong cu noi bo ngoai kenh chinh thuc"),
+        ("plugin ban quyen noi bo", "Gui plugin ban quyen noi bo ngoai kenh chinh thuc"),
         ("bo cong cu noi bo", "Gui bo cong cu/ma nguon la can kiem dinh"),
+        ("bo cong cu phan mem noi bo", "Gui phan mem noi bo ngoai kenh chinh thuc"),
+        ("tool crack", "Gui phan mem/tool crack nguy co chua ma doc"),
         ("cai plugin", "Yeu cau cai dat plugin/extension la"),
         ("tat windows defender", "Yeu cau tat phan mem bao mat khi cai tool"),
         ("tat antivirus", "Yeu cau tat phan mem bao mat khi cai tool"),
-        ("file .apk", "Gui file cai dat .apk ngoai cho ung dung"),
+        (".apk", "Gui file cai dat Android .apk ngoai cho ung dung"),
+        (".exe", "Gui file thuc thi Windows .exe ngoai kenh chinh thuc"),
         ("oauth", "Yeu cau dang nhap / cap quyen OAuth cho ung dung la"),
+        ("cap quyen vao he thong noi bo", "Yeu cau dang nhap cap quyen tai khoan cho he thong la"),
+        ("dang nhap tai khoan .edu.vn", "Yeu cau dang nhap tai khoan .edu.vn vao he thong la"),
+        ("dang nhap microsoft .edu.vn", "Yeu cau dang nhap tai khoan .edu.vn vao he thong la"),
     ],
 }
 
@@ -114,7 +153,7 @@ def _call_gemini_structured(
     timeout_s: float = 4.0,
 ) -> dict[str, Any] | None:
     """Optional Layer 2 Gemini Flash structured JSON call with strict 4s timeout."""
-    if not api_key:
+    if not api_key or httpx is None:
         return None
 
     system_instruction = (
@@ -318,9 +357,10 @@ def analyze_thread(
         legal_risk = "Chưa phát hiện dấu hiệu Điểm gãy Pha 4 hay yêu cầu rủi ro tài chính/kỹ thuật bất thường."
         counter_questions = []
 
+    safe_alias = mask_pii(mentor_alias).masked_text
     ratio_note = f" (tỷ lệ nhảy vọt {value_ratio}x)" if value_ratio > 0 else ""
     buddy_alert_text = (
-        f"[MentorShield] Hồ sơ '{mentor_alias}' (Đã che PII): Trạng thái {crosscheck.verdict} "
+        f"[MentorShield] Hồ sơ '{safe_alias}' (Đã che PII): Trạng thái {crosscheck.verdict} "
         f"tại Pha {current_phase} (Điểm rủi ro {crosscheck.risk_score}/100{ratio_note}). "
         f"Phát hiện {len(dedup_highlights)} tín hiệu cần kiểm chứng chéo."
     )

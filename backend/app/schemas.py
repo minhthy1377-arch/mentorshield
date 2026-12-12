@@ -1,10 +1,10 @@
-"""Pydantic schemas aligned with API_CONTRACT.md."""
+"""Pydantic schemas aligned with API_CONTRACT.md plus Auth & Buddy Alert contracts."""
 
 from __future__ import annotations
 
 from typing import Literal
-from pydantic import BaseModel, Field
 
+from pydantic import BaseModel, Field
 
 SourceDevice = Literal["pc_web", "pc_ext", "mobile_pwa", "mobile_bot"]
 
@@ -28,3 +28,43 @@ class AnalyzeUrlRequest(BaseModel):
     url: str = Field(..., min_length=4, max_length=2048)
     thread_id: str | None = None
     source_device: SourceDevice = "pc_web"
+
+
+class BuddyAlertRequest(BaseModel):
+    thread_id: str | None = None
+    mentor_alias: str = Field(default="Mentor", min_length=1, max_length=120)
+    message: str = Field(..., min_length=1, max_length=4000)
+    buddy_channel: Literal["telegram", "clipboard", "class_group"] = "telegram"
+
+
+class BuddyAlertResponse(BaseModel):
+    status: Literal["masked_and_logged"] = "masked_and_logged"
+    buddy_channel: str
+    masked_alert_text: str
+    redactions_applied: int
+
+
+class RegisterRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+    password: str = Field(..., min_length=8, max_length=128)
+    full_name: str = Field(..., min_length=1, max_length=120)
+    major: str = Field(default="", max_length=120)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class UserPublic(BaseModel):
+    id: str
+    email: str
+    full_name: str
+    major: str = ""
+    buddy_telegram_id: str | None = None
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    user: UserPublic

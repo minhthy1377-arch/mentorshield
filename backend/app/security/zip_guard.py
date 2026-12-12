@@ -1,4 +1,11 @@
-"""In-memory ZIP/APK guard against Zip Bombs, Zip Slip, and Symlinks."""
+"""In-memory ZIP/APK guard against Zip Bombs, Zip Slip, Symlinks, and Encrypted Archives.
+
+SECURITY INVARIANT (Static-Only & Zero-Retention):
+- Never extracts files to disk.
+- Never executes, imports, or invokes subprocesses on archive contents.
+- Strictly enforces compressed limit (10MB), uncompressed budget (25MB), entry cap (100),
+  and compression ratio guard (100x for >1MB entries).
+"""
 
 from __future__ import annotations
 
@@ -6,6 +13,7 @@ import io
 import posixpath
 import stat
 import zipfile
+import zlib
 from dataclasses import dataclass
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024          # 10 MB compressed upload limit
@@ -14,8 +22,8 @@ MAX_ARCHIVE_ENTRIES = 100                    # Max files inside archive
 MAX_COMPRESSION_RATIO = 100.0                # Flag extreme compression ratio when > 1 MB
 
 
-class ZipSecurityError(Exception):
-    """Raised when an archive violates Zip Bomb or Zip Slip boundaries."""
+class ZipSecurityError(ValueError):
+    """Raised when an archive violates Zip Bomb, Zip Slip, or archive integrity boundaries."""
 
     def __init__(self, event_type: str, detail: str) -> None:
         super().__init__(detail)
@@ -56,7 +64,7 @@ def safe_read_zip_bytes(
 ) -> list[SafeZipEntry]:
     """Read archive entries safely into RAM without touching disk.
 
-    Enforces size, entry count, compression ratio, path traversal, and symlink checks.
+    Enforces size, entry count, compression ratio, path traversal, symlink, and encryption checks.
     """
     if len(raw_bytes) > max_upload_bytes:
         raise ZipSecurityError(
@@ -66,7 +74,7 @@ def safe_read_zip_bytes(
 
     try:
         zf = zipfile.ZipFile(io.BytesIO(raw_bytes), mode="r")
-    except zipfile.BadZipFile as exc:
+    except (zipfile.BadZipFile, OSError) as exc:
         raise ZipSecurityError("INVALID_ARCHIVE", f"Invalid ZIP archive: {exc}") from exc
 
     entries: list[SafeZipEntry] = []
@@ -95,6 +103,12 @@ def safe_read_zip_bytes(
             if info.is_dir():
                 continue
 
+            if info.flag_bits & 0x1:
+                raise ZipSecurityError(
+                    "INVALID_ARCHIVE",
+                    f"Encrypted archive entry cannot be statically inspected: {info.filename!r}",
+                )
+
             declared_total += info.file_size
             if declared_total > max_uncompressed_bytes:
                 raise ZipSecurityError(
@@ -112,8 +126,14 @@ def safe_read_zip_bytes(
 
             # Stream read with hard byte budget to defeat spoofed ZipInfo headers.
             remaining = max_uncompressed_bytes - actual_total
-            with zf.open(info, mode="r") as member:
-                chunk = member.read(remaining + 1)
+            try:
+                with zf.open(info, mode="r") as member:
+                    chunk = member.read(remaining + 1)
+            except (zipfile.BadZipFile, zlib.error, RuntimeError) as exc:
+                raise ZipSecurityError(
+                    "INVALID_ARCHIVE",
+                    f"Corrupted or unsupported archive entry {info.filename!r}: {exc}",
+                ) from exc
 
             if len(chunk) > remaining:
                 raise ZipSecurityError(
