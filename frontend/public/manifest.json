@@ -1,0 +1,34 @@
+{
+  "name": "MentorShield — Bảo vệ Sinh viên",
+  "short_name": "MentorShield",
+  "start_url": "/threads",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#0f172a",
+  "description": "Theo dõi đường cong lòng tin 4 pha & kiểm định công cụ dự án xuyên PC và Điện thoại",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "share_target": {
+    "action": "/analyze?source=share_target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "images",
+          "accept": ["image/png", "image/jpeg", "image/webp"]
+        }
+      ]
+    }
+  }
+}

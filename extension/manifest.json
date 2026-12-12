@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "MentorShield In-Chat Guard",
+  "version": "1.0.0",
+  "description": "In-Chat Local Nudge bắt Điểm gãy Pha 4 trên Discord/Zalo/Messenger/Gmail và cảnh báo OAuth/file độc.",
+  "permissions": ["activeTab"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "MentorShield Guard"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://discord.com/*",
+        "https://chat.zalo.me/*",
+        "https://www.messenger.com/*",
+        "https://mail.google.com/*",
+        "https://accounts.google.com/*",
+        "https://login.microsoftonline.com/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

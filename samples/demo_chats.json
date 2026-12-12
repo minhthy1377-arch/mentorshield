@@ -1,0 +1,46 @@
+{
+  "legit_mentor_thread": {
+    "mentor_alias": "Thầy Minh - Hướng dẫn Đồ án",
+    "platform": "discord",
+    "source_device": "pc_web",
+    "messages": [
+      {
+        "timestamp": "2026-12-01",
+        "sender": "mentor",
+        "text": "Gửi CV đây anh review và góp ý code đồ án miễn phí giúp em nhé.",
+        "amount_vnd": 0
+      },
+      {
+        "timestamp": "2026-12-07",
+        "sender": "mentor",
+        "text": "Anh chuyển khoản 400k tiền công em hỗ trợ test API tuần qua nhé.",
+        "amount_vnd": 400000
+      }
+    ]
+  },
+  "longcon_pivot_thread": {
+    "mentor_alias": "Anh Nam - Mentor React",
+    "platform": "zalo",
+    "source_device": "mobile_pwa",
+    "messages": [
+      {
+        "timestamp": "2026-12-01",
+        "sender": "mentor",
+        "text": "Em gửi đồ án với CV qua đây anh sửa đồ án miễn phí cho.",
+        "amount_vnd": 0
+      },
+      {
+        "timestamp": "2026-12-07",
+        "sender": "mentor",
+        "text": "Tuần này anh chuyển khoản gửi em 400k tiền công làm module giao diện.",
+        "amount_vnd": 400000
+      },
+      {
+        "timestamp": "2026-12-12",
+        "sender": "mentor",
+        "text": "Anh chỉ tin tưởng mình em vào dự án nước ngoài này, việc nội bộ đừng kể với lớp. Em đứng tên gắn thẻ cá nhân mở tài khoản Ads chạy giúp 15 triệu rồi anh hoàn nhé.",
+        "amount_vnd": 15000000
+      }
+    ]
+  }
+}
