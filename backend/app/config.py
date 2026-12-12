@@ -37,7 +37,7 @@ class Settings:
         "postgresql+asyncpg://mentorshield:mentorshield_dev@localhost:5432/mentorshield",
     )
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
-    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
     jwt_secret: str = os.getenv(
         "JWT_SECRET",
         "mentorshield-dev-secret-change-me-in-production-32bytes",

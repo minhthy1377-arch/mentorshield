@@ -149,7 +149,7 @@ def _call_gemini_structured(
     wrapped_chat: str,
     *,
     api_key: str,
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3.5-flash-lite",
     timeout_s: float = 4.0,
 ) -> dict[str, Any] | None:
     """Optional Layer 2 Gemini Flash structured JSON call with strict 4s timeout."""
@@ -193,7 +193,7 @@ def analyze_thread(
     *,
     mentor_alias: str = "Mentor",
     gemini_api_key: str | None = None,
-    gemini_model: str = "gemini-2.5-flash",
+    gemini_model: str = "gemini-3.5-flash-lite",
 ) -> dict[str, Any]:
     """Analyze a multi-turn mentor conversation across Phases 1-4."""
     seen_phases: set[int] = set()
