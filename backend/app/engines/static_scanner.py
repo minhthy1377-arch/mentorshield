@@ -1,7 +1,9 @@
-"""Engine 2: Static-Only Artifact, APK Manifest, and URL/OAuth Scanner.
+"""Engine 2: Unified Static-Only Artifact, Binary/UTF-8 APK Manifest, and URL/OAuth Scanner.
 
 SECURITY INVARIANT: Never execute, eval, import, or extract uploaded payloads to disk.
-All archive inspection is performed strictly in memory via zip_guard.
+All archive inspection is strictly gated by `app.security.zip_guard` in RAM, and all URLs
+are strictly gated by `app.security.ssrf_guard` (including DNS-to-private-IP protection)
+before enriching with the deep `scanner/` package (binary AXML, leetspeak, OAuth, RDAP).
 """
 
 from __future__ import annotations
@@ -10,16 +12,32 @@ import hashlib
 import json
 import posixpath
 import re
+import sys
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from app.security.ssrf_guard import validate_public_url
 from app.security.zip_guard import SafeZipEntry, safe_read_zip_bytes
 
-# Known demo / community malicious hashes or domains can be injected at runtime
+# Make monorepo root importable so `scanner/` package works regardless of CWD (root or backend/)
+_REPO_ROOT = str(Path(__file__).resolve().parents[3])
+if _REPO_ROOT not in sys.path:
+    sys.path.append(_REPO_ROOT)
+
+try:
+    from scanner import scan_artifact_bytes as _deep_scan_artifact
+    from scanner import scan_url as _deep_scan_url
+except ImportError:  # pragma: no cover
+    _deep_scan_artifact = None
+    _deep_scan_url = None
+
+# Known demo / community malicious domains fallback when DB is offline
 DEFAULT_MALICIOUS_DOMAINS = {
     "mentor-portal-verify-demo.xyz": ("MALICIOUS", "MULE_PORTAL"),
     "edu-oauth-sync-demo.top": ("MALICIOUS", "OAUTH_PHISH"),
+    "vietc0mbank-ekyc.top": ("MALICIOUS", "MULE_PORTAL"),
+    "hcmute-oauth-verify.xyz": ("MALICIOUS", "OAUTH_PHISH"),
 }
 
 PROTECTED_BRAND_DOMAINS = [
@@ -42,6 +60,22 @@ _DOUBLE_EXT_RE = re.compile(
 )
 
 _HIGH_RISK_DANGEROUS_EXTS = (".exe", ".scr", ".bat", ".cmd", ".lnk", ".vbs")
+
+_DB_CATEGORY_MAP = {
+    "CLEAN": "CLEAN",
+    "CLEAN_TOOL": "CLEAN",
+    "CLEAN_URL": "CLEAN",
+    "INFOSTEALER": "INFOSTEALER",
+    "SPYWARE_APK": "INFOSTEALER",
+    "DROPPER": "INFOSTEALER",
+    "ARCHIVE_ABUSE": "INFOSTEALER",
+    "MULE_PORTAL": "MULE_PORTAL",
+    "OAUTH_PHISH": "OAUTH_PHISH",
+    "TYPOSQUATTING": "OAUTH_PHISH",
+    "NEW_DOMAIN": "UNKNOWN",
+    "SUSPICIOUS_ARTIFACT": "UNKNOWN",
+    "UNKNOWN": "UNKNOWN",
+}
 
 _CODE_SIGNATURES: list[tuple[str, str, int, re.Pattern[str], str]] = [
     (
@@ -96,6 +130,18 @@ _RISKY_OAUTH_SCOPES = {
     "files.readwrite.all": ("HIGH", "Đọc và sửa toàn bộ tệp OneDrive"),
     "offline_access": ("MEDIUM", "Duy trì quyền truy cập dài hạn kể cả khi người dùng đăng xuất"),
 }
+
+
+def normalize_db_category(category: str) -> str:
+    """Normalize scanner categories to PostgreSQL `artifact_intel` CHECK values."""
+    return _DB_CATEGORY_MAP.get((category or "").strip().upper(), "UNKNOWN")
+
+
+def _normalize_severity(sev: str) -> str:
+    upper = (sev or "MEDIUM").strip().upper()
+    if upper in ("CRITICAL", "HIGH", "MEDIUM"):
+        return upper
+    return "MEDIUM"
 
 
 def _scan_text_lines(
@@ -167,7 +213,7 @@ def _scan_package_json(file_path: str, raw_text: str) -> tuple[list[dict[str, An
 
 
 def _scan_apk_manifest(entry: SafeZipEntry) -> tuple[list[dict[str, Any]], int]:
-    """Inspect AndroidManifest.xml (plain text or binary AXML UTF-8/UTF-16 strings)."""
+    """Inspect AndroidManifest.xml (plain text or UTF-16LE strings)."""
     findings: list[dict[str, Any]] = []
     raw = entry.content
     decoded_utf8 = raw.decode("utf-8", errors="ignore")
@@ -254,8 +300,13 @@ def scan_artifact_bytes(
     raw_bytes: bytes,
     *,
     known_malicious_hashes: set[str] | None = None,
+    intel_lookup: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Statically scan an uploaded file (.zip, .apk, package.json, .js, .py, .ps1) in RAM."""
+    """Statically scan an uploaded file (.zip, .apk, package.json, .js, .py, .ps1) in RAM.
+
+    Combines hard `zip_guard` security boundaries with the deep `scanner/` package
+    (binary AXML APK inspector + compound code scanner + community intel lookup).
+    """
     sha256 = hashlib.sha256(raw_bytes).hexdigest()
     findings: list[dict[str, Any]] = []
     total_score = 0
@@ -273,8 +324,26 @@ def scan_artifact_bytes(
         )
         total_score += 95
 
+    if intel_lookup and str(intel_lookup.get("verdict", "")).upper() == "MALICIOUS":
+        reports = intel_lookup.get("report_count", 1)
+        findings.append(
+            {
+                "severity": "CRITICAL",
+                "rule_id": "COMMUNITY_KNOWN_MALWARE_HASH",
+                "file_path": filename,
+                "line": 1,
+                "detail": (
+                    f"Mã băm SHA-256 đã bị cộng đồng báo cáo độc hại ({reports} lượt, "
+                    f"nhóm {intel_lookup.get('category', 'INFOSTEALER')})."
+                ),
+                "snippet": sha256,
+            }
+        )
+        total_score = max(total_score, 95)
+
     lower_name = filename.lower()
     if lower_name.endswith((".zip", ".apk")) or raw_bytes[:4] == b"PK\x03\x04":
+        # Hard Security Gate FIRST: enforces Zip Bomb, Zip Slip, Symlink, Encrypted ZIP checks
         entries = safe_read_zip_bytes(raw_bytes)
         for entry in entries:
             f, s = _scan_single_entry(entry.filename, entry.content)
@@ -285,18 +354,51 @@ def scan_artifact_bytes(
         findings.extend(f)
         total_score += s
 
+    # Deep enrichment via `scanner/` package (binary AXML, obfuscation, compound infostealers)
+    deep_summary = ""
+    deep_category = ""
+    files_inspected: list[str] = []
+    if _deep_scan_artifact is not None:
+        deep_res = _deep_scan_artifact(filename, raw_bytes, intel_lookup=intel_lookup)
+        total_score = max(total_score, int(deep_res.risk_score))
+        deep_summary = deep_res.summary_vi
+        deep_category = deep_res.category
+        files_inspected = list(deep_res.files_inspected)
+
+        existing_keys = {(item["rule_id"], item["file_path"]) for item in findings}
+        for df in deep_res.findings:
+            fp = df.file_path or filename
+            key = (df.rule_id, fp)
+            if key in existing_keys:
+                continue
+            existing_keys.add(key)
+            findings.append(
+                {
+                    "severity": _normalize_severity(df.severity),
+                    "rule_id": df.rule_id,
+                    "file_path": fp,
+                    "line": df.line_number or 1,
+                    "detail": df.description,
+                    "snippet": (df.evidence or df.title)[:160],
+                }
+            )
+
     risk_score = min(100, total_score)
     if risk_score >= 65:
         verdict = "MALICIOUS"
-        category = "INFOSTEALER"
+        category = normalize_db_category(deep_category or "INFOSTEALER")
+        if category == "CLEAN":
+            category = "INFOSTEALER"
     elif risk_score >= 30:
         verdict = "SUSPICIOUS"
-        category = "INFOSTEALER"
+        category = normalize_db_category(deep_category or "INFOSTEALER")
+        if category == "CLEAN":
+            category = "INFOSTEALER"
     else:
         verdict = "SAFE"
         category = "CLEAN"
 
-    summary = (
+    summary = deep_summary or (
         f"Phát hiện {len(findings)} dấu hiệu rủi ro kỹ thuật trong '{filename}'."
         if findings
         else f"Không phát hiện dấu hiệu mã độc tĩnh trong '{filename}'."
@@ -310,6 +412,7 @@ def scan_artifact_bytes(
         "category": category,
         "summary": summary,
         "findings": findings,
+        "files_inspected": files_inspected,
         "zero_retention_verified": True,
     }
 
@@ -341,8 +444,11 @@ def scan_url(
     url: str,
     *,
     known_domains: dict[str, tuple[str, str]] | None = None,
+    intel_lookup: dict[str, Any] | None = None,
+    check_rdap: bool = False,
 ) -> dict[str, Any]:
-    """Validate URL via SSRF guard (including DNS-to-private-IP protection), inspect OAuth/typosquatting/eKYC."""
+    """Validate URL via hard SSRF guard (including DNS-to-private-IP), then inspect OAuth/typosquatting/eKYC/RDAP."""
+    # Hard Security Gate FIRST: blocks non-http(s), localhost, RFC1918, CGNAT, metadata, IPv6, obfuscated IPs, DNS rebind
     clean_url = validate_public_url(url, resolve_dns=True, allow_unresolved=True)
     parsed = urlparse(clean_url)
     hostname = (parsed.hostname or "").lower()
@@ -355,6 +461,19 @@ def scan_url(
     intel = dict(DEFAULT_MALICIOUS_DOMAINS)
     if known_domains:
         intel.update(known_domains)
+
+    if intel_lookup and str(intel_lookup.get("verdict", "")).upper() == "MALICIOUS":
+        reports = intel_lookup.get("report_count", 1)
+        intel_cat = normalize_db_category(str(intel_lookup.get("category", "MULE_PORTAL")))
+        findings.append(
+            {
+                "severity": "CRITICAL",
+                "rule_id": "COMMUNITY_BLACKLIST_DOMAIN",
+                "detail": f"Tên miền '{etld}' đã bị cộng đồng báo cáo lừa đảo ({reports} lượt).",
+            }
+        )
+        score = max(score, 92)
+        category = intel_cat if intel_cat != "CLEAN" else "MULE_PORTAL"
 
     if etld in intel:
         _, intel_cat = intel[etld]
@@ -413,6 +532,39 @@ def scan_url(
         if category == "CLEAN":
             category = "MULE_PORTAL"
 
+    # Deep enrichment via `scanner/url_oauth_scanner.py` (Vietnamese banks/universities leetspeak + TLD + RDAP)
+    domain_age_days: int | None = None
+    rdap_status = "skipped"
+    if _deep_scan_url is not None:
+        deep_url = _deep_scan_url(
+            clean_url,
+            intel_lookup=intel_lookup,
+            enable_rdap=check_rdap,
+            resolve_dns=False,  # Already strictly enforced by app.security.ssrf_guard above
+        )
+        domain_age_days = deep_url.domain_age_days
+        rdap_status = deep_url.rdap_status
+        score = max(score, int(deep_url.risk_score))
+        if deep_url.etld_plus_one:
+            etld = deep_url.etld_plus_one
+        if category == "CLEAN" and deep_url.category:
+            mapped_cat = normalize_db_category(deep_url.category)
+            if mapped_cat != "CLEAN":
+                category = mapped_cat
+
+        seen_rules = {f["rule_id"] for f in findings}
+        for df in deep_url.findings:
+            if df.rule_id in seen_rules:
+                continue
+            seen_rules.add(df.rule_id)
+            findings.append(
+                {
+                    "severity": _normalize_severity(df.severity),
+                    "rule_id": df.rule_id,
+                    "detail": df.description,
+                }
+            )
+
     risk_score = min(100, score)
     if risk_score >= 75:
         verdict = "MALICIOUS"
@@ -420,12 +572,15 @@ def scan_url(
         verdict = "SUSPICIOUS"
     else:
         verdict = "SAFE"
+        category = "CLEAN"
 
     return {
         "url": clean_url,
         "etld_plus_one": etld,
         "verdict": verdict,
         "risk_score": risk_score,
-        "category": category,
+        "category": normalize_db_category(category),
+        "domain_age_days": domain_age_days,
+        "rdap_status": rdap_status,
         "findings": findings,
     }

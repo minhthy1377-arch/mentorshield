@@ -1,18 +1,24 @@
-"""FastAPI application entrypoint for MentorShield / PivotGuard with hardened Security Layer."""
+"""FastAPI application entrypoint for MentorShield / PivotGuard (Integrated Security + DB + Scanner + Telegram)."""
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
-from app.engines.fsm_4phase import analyze_thread
+from app.db_store import (
+    MEMORY_THREADS,
+    MEMORY_USERS,
+    db_store,
+    prepare_asyncpg_pool_kwargs,
+)
+from app.engines.fsm_4phase import analyze_thread, extract_amount_vnd
 from app.engines.static_scanner import scan_artifact_bytes, scan_url
 from app.schemas import (
     AnalyzeThreadRequest,
@@ -39,6 +45,7 @@ from app.security.middleware import SecurityHeadersAndRateLimitMiddleware
 from app.security.pii_masker import mask_pii, mask_pii_text
 from app.security.ssrf_guard import SSRFBlockedError
 from app.security.zip_guard import MAX_UPLOAD_BYTES, ZipSecurityError
+from app.services.telegram_bot import send_buddy_alert_telegram
 
 try:
     import asyncpg
@@ -50,36 +57,31 @@ try:
 except ImportError:  # pragma: no cover
     httpx = None  # type: ignore[assignment]
 
-# In-memory stores for rapid hackathon/dev run & graceful fallback when PostgreSQL is offline
-_THREADS: dict[str, dict[str, Any]] = {}
-_USERS: dict[str, dict[str, Any]] = {}
+# Exported aliases to keep existing unit/integration tests 100% compatible
+_THREADS = MEMORY_THREADS
+_USERS = MEMORY_USERS
 _DB_POOL: Any | None = None
-
-
-def _asyncpg_dsn(url: str) -> str:
-    return url.replace("postgresql+asyncpg://", "postgresql://", 1)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Attach optional PostgreSQL asyncpg pool for security_audit_logs and users."""
+    """Attach optional PostgreSQL asyncpg pool (supports local Postgres, Neon, and Supabase poolers)."""
     global _DB_POOL
     if asyncpg is not None and settings.database_url.startswith(("postgresql://", "postgresql+asyncpg://")):
         try:
-            _DB_POOL = await asyncpg.create_pool(
-                dsn=_asyncpg_dsn(settings.database_url),
-                min_size=1,
-                max_size=5,
-                timeout=2.0,
-            )
+            pool_kwargs = prepare_asyncpg_pool_kwargs(settings.database_url)
+            _DB_POOL = await asyncpg.create_pool(**pool_kwargs)
             audit_logger.set_db_pool(_DB_POOL)
+            db_store.set_pool(_DB_POOL)
         except Exception:
             _DB_POOL = None
             audit_logger.set_db_pool(None)
+            db_store.set_pool(None)
     try:
         yield
     finally:
         audit_logger.set_db_pool(None)
+        db_store.set_pool(None)
         if _DB_POOL is not None:
             await _DB_POOL.close()
             _DB_POOL = None
@@ -87,8 +89,8 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="MentorShield API",
-    version="1.1.0",
-    description="Stateful 4-Phase Trust Tracker & Static Onboarding Scanner (Security Hardened)",
+    version="1.2.0",
+    description="Stateful 4-Phase Trust Tracker & Unified Static Onboarding Scanner (Security Hardened)",
     lifespan=lifespan,
 )
 
@@ -105,50 +107,6 @@ app.add_middleware(
 
 def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
-
-
-def _upsert_thread_event(
-    *,
-    thread_id: str | None,
-    mentor_alias: str,
-    platform: str,
-    source_device: str,
-    event_type: str,
-    result: dict[str, Any],
-    owner_user_id: str | None = None,
-) -> str:
-    tid = thread_id or str(uuid.uuid4())
-    now = datetime.now(timezone.utc).isoformat()
-    safe_alias = mask_pii_text(mentor_alias)
-    thread = _THREADS.setdefault(
-        tid,
-        {
-            "id": tid,
-            "user_id": owner_user_id,
-            "mentor_alias": safe_alias,
-            "platform": platform,
-            "current_phase": 1,
-            "max_risk_score": 0,
-            "pivot_detected": False,
-            "updated_at": now,
-            "events": [],
-        },
-    )
-    phase = int(result.get("current_phase", thread["current_phase"]))
-    score = int(result.get("risk_score", 0))
-    thread["current_phase"] = max(thread["current_phase"], phase)
-    thread["max_risk_score"] = max(thread["max_risk_score"], score)
-    thread["pivot_detected"] = thread["pivot_detected"] or bool(result.get("pivot_detected"))
-    thread["updated_at"] = now
-    thread["events"].append(
-        {
-            "source_device": source_device,
-            "event_type": event_type,
-            "result": result,
-            "created_at": now,
-        }
-    )
-    return tid
 
 
 def _extract_text_from_screenshots_gemini(
@@ -199,7 +157,9 @@ async def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "security_layer": "hardened",
-        "postgres_connected": _DB_POOL is not None,
+        "gemini_model": settings.gemini_model,
+        "postgres_connected": db_store.is_postgres_connected,
+        "telegram_configured": bool(settings.telegram_bot_token.strip()),
     }
 
 
@@ -341,8 +301,9 @@ async def analyze_thread_endpoint(
     claims: dict[str, Any] | None = Depends(get_optional_user_claims),
 ) -> dict[str, Any]:
     safe_alias = mask_pii_text(payload.mentor_alias)
+    msg_dicts = [m.model_dump() for m in payload.messages]
     result = analyze_thread(
-        [m.model_dump() for m in payload.messages],
+        msg_dicts,
         mentor_alias=safe_alias,
         gemini_api_key=settings.gemini_api_key,
         gemini_model=settings.gemini_model,
@@ -358,13 +319,16 @@ async def analyze_thread_endpoint(
                 "risk_score": result["risk_score"],
             },
         )
-    tid = _upsert_thread_event(
+    max_amt = max((extract_amount_vnd(m["text"], m.get("amount_vnd", 0)) for m in msg_dicts), default=0)
+    tid = await db_store.upsert_thread_event(
         thread_id=payload.thread_id,
         mentor_alias=safe_alias,
         platform=payload.platform,
         source_device=payload.source_device,
         event_type="text",
         result=result,
+        masked_content="\n".join(result.get("masked_messages", [])),
+        amount_vnd=max_amt,
         owner_user_id=claims["sub"] if claims else None,
     )
     result["thread_id"] = tid
@@ -419,13 +383,14 @@ async def analyze_screenshot_endpoint(
                 "verdict": result["verdict"],
             },
         )
-    tid = _upsert_thread_event(
+    tid = await db_store.upsert_thread_event(
         thread_id=thread_id,
         mentor_alias=safe_alias,
         platform=platform,
         source_device=source_device,
         event_type="screenshot",
         result=result,
+        masked_content="\n".join(result.get("masked_messages", [])),
         owner_user_id=claims["sub"] if claims else None,
     )
     result["thread_id"] = tid
@@ -435,7 +400,7 @@ async def analyze_screenshot_endpoint(
 
 
 # ---------------------------------------------------------------------------
-# Engine 2: Static Artifact Scanner & URL/OAuth/QR Scanner
+# Engine 2: Unified Static Artifact Scanner & URL/OAuth/QR Scanner + Intel Sync
 # ---------------------------------------------------------------------------
 
 
@@ -469,8 +434,15 @@ async def analyze_artifact_endpoint(
         del raw_bytes
         raise HTTPException(status_code=413, detail="Uploaded artifact exceeds 10MB limit.")
 
+    sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    intel_hit = await db_store.lookup_artifact_intel("sha256", sha256)
+
     try:
-        result = scan_artifact_bytes(file.filename or "upload.bin", raw_bytes)
+        result = scan_artifact_bytes(
+            file.filename or "upload.bin",
+            raw_bytes,
+            intel_lookup=intel_hit,
+        )
     except ZipSecurityError as exc:
         audit_event = normalize_zip_event_type(exc.event_type)
         await audit_logger.record_async(
@@ -487,16 +459,28 @@ async def analyze_artifact_endpoint(
         # Zero-Retention: release uploaded bytes from RAM immediately
         del raw_bytes
 
-    if thread_id and thread_id in _THREADS:
-        _upsert_thread_event(
-            thread_id=thread_id,
-            mentor_alias=_THREADS[thread_id]["mentor_alias"],
-            platform=_THREADS[thread_id]["platform"],
-            source_device=source_device,
-            event_type="artifact",
-            result=result,
-            owner_user_id=claims["sub"] if claims else None,
+    if result["verdict"] == "MALICIOUS":
+        await db_store.upsert_artifact_intel(
+            indicator_type="sha256",
+            indicator_value=result["sha256"],
+            verdict=result["verdict"],
+            category=result["category"],
+            metadata={"filename": result["filename"]},
         )
+
+    if thread_id:
+        existing_thread = await db_store.get_thread(thread_id)
+        if existing_thread:
+            await db_store.upsert_thread_event(
+                thread_id=thread_id,
+                mentor_alias=existing_thread["mentor_alias"],
+                platform=existing_thread["platform"],
+                source_device=source_device,
+                event_type="artifact",
+                result=result,
+                masked_content=f"[Artifact: {result['filename']} | SHA256: {result['sha256'][:16]}...]",
+                owner_user_id=claims["sub"] if claims else None,
+            )
     result["thread_id"] = thread_id
     return result
 
@@ -517,22 +501,38 @@ async def analyze_url_endpoint(
         )
         raise HTTPException(status_code=400, detail=f"Blocked unsafe URL: {exc}") from exc
 
-    if payload.thread_id and payload.thread_id in _THREADS:
-        _upsert_thread_event(
-            thread_id=payload.thread_id,
-            mentor_alias=_THREADS[payload.thread_id]["mentor_alias"],
-            platform=_THREADS[payload.thread_id]["platform"],
-            source_device=payload.source_device,
-            event_type="url",
-            result=result,
-            owner_user_id=claims["sub"] if claims else None,
+    intel_hit = await db_store.lookup_artifact_intel("etld_domain", result["etld_plus_one"])
+    if intel_hit:
+        result = scan_url(payload.url, intel_lookup=intel_hit)
+
+    if result["verdict"] == "MALICIOUS":
+        await db_store.upsert_artifact_intel(
+            indicator_type="etld_domain",
+            indicator_value=result["etld_plus_one"],
+            verdict=result["verdict"],
+            category=result["category"],
+            metadata={"source_device": payload.source_device},
         )
+
+    if payload.thread_id:
+        existing_thread = await db_store.get_thread(payload.thread_id)
+        if existing_thread:
+            await db_store.upsert_thread_event(
+                thread_id=payload.thread_id,
+                mentor_alias=existing_thread["mentor_alias"],
+                platform=existing_thread["platform"],
+                source_device=payload.source_device,
+                event_type="url",
+                result=result,
+                masked_content=result["url"][:300],
+                owner_user_id=claims["sub"] if claims else None,
+            )
     result["thread_id"] = payload.thread_id
     return result
 
 
 # ---------------------------------------------------------------------------
-# Buddy Alert (PII-Masked Dispatch + Audit Log)
+# Buddy Alert (PII-Masked Dispatch via Telegram + Audit Log)
 # ---------------------------------------------------------------------------
 
 
@@ -543,10 +543,18 @@ async def send_buddy_alert(
     _claims: dict[str, Any] | None = Depends(get_optional_user_claims),
 ) -> BuddyAlertResponse:
     """Mask PII before sending/copying a Phase 3-4 break-isolation alert to a trusted buddy."""
-    alias_res = mask_pii(payload.mentor_alias)
-    msg_res = mask_pii(payload.message)
-    masked_alert = f"[MentorShield - {alias_res.masked_text}] {msg_res.masked_text}"
-    total_redactions = alias_res.total_redactions + msg_res.total_redactions
+    dispatched = False
+    if payload.buddy_channel == "telegram":
+        dispatched, masked_alert, total_redactions = await send_buddy_alert_telegram(
+            payload.message,
+            mentor_alias=payload.mentor_alias,
+            chat_id=payload.buddy_telegram_id,
+        )
+    else:
+        alias_res = mask_pii(payload.mentor_alias)
+        msg_res = mask_pii(payload.message)
+        masked_alert = f"[MentorShield - {alias_res.masked_text}] {msg_res.masked_text}"
+        total_redactions = alias_res.total_redactions + msg_res.total_redactions
 
     await audit_logger.record_async(
         "BUDDY_ALERT_SENT",
@@ -554,6 +562,7 @@ async def send_buddy_alert(
         details={
             "thread_id": payload.thread_id,
             "buddy_channel": payload.buddy_channel,
+            "telegram_dispatched": dispatched,
             "redactions_applied": total_redactions,
         },
     )
@@ -561,46 +570,33 @@ async def send_buddy_alert(
         buddy_channel=payload.buddy_channel,
         masked_alert_text=masked_alert,
         redactions_applied=total_redactions,
+        telegram_dispatched=dispatched,
     )
 
 
 # ---------------------------------------------------------------------------
-# Threads & Security Dashboard
+# Threads, Playbooks & Security Dashboard
 # ---------------------------------------------------------------------------
 
 
 @app.get("/api/v1/threads")
 async def list_threads() -> list[dict[str, Any]]:
-    return [
-        {k: v for k, v in thread.items() if k not in ("events", "user_id")}
-        for thread in _THREADS.values()
-    ]
+    return await db_store.list_threads()
 
 
 @app.get("/api/v1/threads/{thread_id}")
 async def get_thread(thread_id: str) -> dict[str, Any]:
-    thread = _THREADS.get(thread_id)
+    thread = await db_store.get_thread(thread_id)
     if not thread:
         raise HTTPException(status_code=404, detail="Mentor thread not found.")
-    return {k: v for k, v in thread.items() if k != "user_id"}
+    return thread
+
+
+@app.get("/api/v1/playbooks")
+async def list_playbooks() -> list[dict[str, Any]]:
+    return await db_store.fetch_playbooks()
 
 
 @app.get("/api/v1/dashboard")
 async def dashboard_stats() -> dict[str, Any]:
-    device_counts: dict[str, int] = {}
-    pivot_count = 0
-    for thread in _THREADS.values():
-        if thread["pivot_detected"]:
-            pivot_count += 1
-        for ev in thread["events"]:
-            dev = ev["source_device"]
-            device_counts[dev] = device_counts.get(dev, 0) + 1
-
-    return {
-        "total_threads": len(_THREADS),
-        "pivots_detected": pivot_count,
-        "events_by_device": device_counts,
-        "security_blocks": audit_logger.count(),
-        "security_blocks_by_type": audit_logger.counts_by_type(),
-        "recent_security_logs": audit_logger.recent(20),
-    }
+    return await db_store.get_dashboard_stats()
