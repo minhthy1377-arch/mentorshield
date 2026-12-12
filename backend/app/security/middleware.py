@@ -88,7 +88,12 @@ class SecurityHeadersAndRateLimitMiddleware(BaseHTTPMiddleware):
         app,
         *,
         limiter: SlidingWindowRateLimiter | None = None,
-        rate_limited_prefixes: Iterable[str] = ("/api/v1/analyze", "/api/v1/alerts"),
+        rate_limited_prefixes: Iterable[str] = (
+            "/api/v1/analyze",
+            "/api/v1/alerts",
+            "/api/v1/playbooks/train",
+            "/api/v1/feedback",
+        ),
     ) -> None:
         super().__init__(app)
         self.limiter = limiter or global_rate_limiter

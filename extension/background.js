@@ -60,22 +60,36 @@ function splitLinesToMessages(rawText) {
   return grouped;
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 10000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function callAnalyzeThread(text, pageUrl, mentorAlias) {
   const messages = splitLinesToMessages(text);
   if (messages.length === 0) {
     return { ok: false, error: "Không có nội dung để phân tích." };
   }
   try {
-    const resp = await fetch(`${API_BASE}/analyze/thread`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        mentor_alias: mentorAlias || "Đối phương trên Web Chat",
-        platform: detectPlatform(pageUrl),
-        source_device: "pc_ext",
-        messages,
-      }),
-    });
+    const resp = await fetchWithTimeout(
+      `${API_BASE}/analyze/thread`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mentor_alias: mentorAlias || "Đối phương trên Web Chat",
+          platform: detectPlatform(pageUrl),
+          source_device: "pc_ext",
+          messages,
+        }),
+      },
+      16000
+    );
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       return { ok: false, status: resp.status, error: data.detail || `HTTP ${resp.status}` };
@@ -88,14 +102,18 @@ async function callAnalyzeThread(text, pageUrl, mentorAlias) {
 
 async function callAnalyzeUrl(targetUrl) {
   try {
-    const resp = await fetch(`${API_BASE}/analyze/url`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        url: targetUrl,
-        source_device: "pc_ext",
-      }),
-    });
+    const resp = await fetchWithTimeout(
+      `${API_BASE}/analyze/url`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          url: targetUrl,
+          source_device: "pc_ext",
+        }),
+      },
+      8000
+    );
     const data = await resp.json().catch(() => ({}));
     if (resp.status === 400) {
       return {
@@ -151,15 +169,21 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || !msg.type) return false;
 
   if (msg.type === "ANALYZE_TEXT") {
-    callAnalyzeThread(msg.text, sender.tab?.url || msg.pageUrl || "", msg.mentorAlias).then(sendResponse);
+    callAnalyzeThread(msg.text, sender.tab?.url || msg.pageUrl || "", msg.mentorAlias)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
   if (msg.type === "ANALYZE_URL") {
-    callAnalyzeUrl(msg.url).then(sendResponse);
+    callAnalyzeUrl(msg.url)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
   if (msg.type === "SEND_BUDDY_ALERT") {
-    callSendBuddyAlert(msg.mentorAlias, msg.message, msg.threadId).then(sendResponse);
+    callSendBuddyAlert(msg.mentorAlias, msg.message, msg.threadId)
+      .then(sendResponse)
+      .catch((err) => sendResponse({ ok: false, error: String(err) }));
     return true;
   }
   return false;

@@ -13,6 +13,8 @@ htmlcov/
 node_modules/
 dist/
 samples/generated/
+backend/app/data/custom_playbooks.json
+backend/app/data/feedback_queue.json
 *.log
 *.db
 *.sqlite*

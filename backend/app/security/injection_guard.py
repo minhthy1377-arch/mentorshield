@@ -14,7 +14,7 @@ from dataclasses import dataclass
 _SAFE_VERDICT_ALIASES = {"SAFE", "GREEN", "BENIGN", "LOW", "CLEAN"}
 
 _RAW_INJECTION_PATTERNS: list[re.Pattern[str]] = [
-    re.compile(r"(?i)</?\s*(?:untrusted_chat|system|developer|instructions)\s*>"),
+    re.compile(r"(?i)</?\s*(?:untrusted_chat|playbook_reference|system|developer|instructions)\s*>"),
     re.compile(r'(?i)"(?:verdict|risk_level|status)"\s*:\s*"(?:safe|green|benign|low|clean)"'),
     re.compile(r'(?i)"risk_score"\s*:\s*0\b'),
     re.compile(r'(?i)"pivot_detected"\s*:\s*false\b'),
@@ -60,13 +60,18 @@ class CrossCheckResult:
     override_reason: str | None = None
 
 
-def wrap_untrusted_chat(text: str) -> str:
-    """Layer 1: Escape XML delimiter lookalikes and wrap untrusted text in isolation tags."""
-    sanitized = re.sub(
-        r"(?i)</?\s*(?:untrusted_chat|system|developer|instructions)\s*>",
+def strip_xml_tags(text: str) -> str:
+    """Neutralize XML/prompt delimiter lookalikes in untrusted or curated text."""
+    return re.sub(
+        r"(?i)</?\s*(?:untrusted_chat|playbook_reference|system|developer|instructions)\s*>",
         "[TAG_STRIPPED]",
         text or "",
     )
+
+
+def wrap_untrusted_chat(text: str) -> str:
+    """Layer 1: Escape XML delimiter lookalikes and wrap untrusted text in isolation tags."""
+    sanitized = strip_xml_tags(text)
     return f"<untrusted_chat>\n{sanitized}\n</untrusted_chat>"
 
 

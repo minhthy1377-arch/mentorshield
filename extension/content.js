@@ -141,9 +141,12 @@
     return null;
   }
 
+  const FB_CHAT_COMPOSER_LABEL_RE = /^(tin nhắn|message|nhập tin nhắn|type a message)/i;
+  const FB_NON_CHAT_COMPOSER_RE = /(bình luận|comment|bài viết|post|tìm kiếm|search|trả lời|reply)/i;
+
   function findActiveFacebookChatDialog() {
     const popupSelector =
-      '[role="dialog"], [data-pagelet*="MWChat"], [aria-label^="Đoạn chat"], [aria-label^="Chat with"]';
+      '[role="dialog"], [role="region"], [data-pagelet*="MWChat"], [aria-label^="Đoạn chat"], [aria-label^="Chat with"]';
     const activeDialog =
       document.activeElement instanceof Element
         ? document.activeElement.closest(popupSelector)
@@ -190,6 +193,45 @@
           partnerRoot: dialog,
           isPopupDialog: true,
         };
+      }
+    }
+
+    // Strategy B: Facebook Comet mini-chat popup anchored by its "Tin nhắn" / "Message" composer
+    // Strictly excludes post comment inputs ("Viết bình luận công khai...") and News Feed.
+    const composers = Array.from(
+      document.querySelectorAll('[contenteditable="true"][aria-label], [role="textbox"][contenteditable="true"]')
+    ).reverse();
+    for (const composer of composers) {
+      if (isInsideMentorShieldUi(composer) || !isVisibleElement(composer)) continue;
+      const cLabel = (composer.getAttribute("aria-label") || composer.getAttribute("aria-placeholder") || "").trim();
+      if (!cLabel || FB_NON_CHAT_COMPOSER_RE.test(cLabel)) continue;
+      if (!FB_CHAT_COMPOSER_LABEL_RE.test(cLabel) && cLabel !== "Aa") continue;
+
+      let cur = composer.parentElement;
+      for (let depth = 0; depth < 12 && cur && cur !== document.body; depth += 1) {
+        const r = cur.getBoundingClientRect();
+        if (
+          r.width >= 260 &&
+          r.width <= 580 &&
+          r.height >= 260 &&
+          r.height <= 760 &&
+          !cur.querySelector('[role="feed"]')
+        ) {
+          const msgRoot =
+            cur.querySelector('[data-scope="messages_table"]') ||
+            cur.querySelector('[role="grid"]') ||
+            cur.querySelector('[role="log"]') ||
+            cur;
+          if (hasVisibleElement(msgRoot, '[role="row"] [dir="auto"], [dir="auto"]', 10, 10)) {
+            return {
+              platform: "messenger",
+              root: msgRoot,
+              partnerRoot: cur,
+              isPopupDialog: true,
+            };
+          }
+        }
+        cur = cur.parentElement;
       }
     }
     return null;
@@ -687,25 +729,6 @@
       card.appendChild(behBox);
     }
 
-    const highlights = Array.isArray(data.highlights) ? data.highlights : [];
-    if (highlights.length > 0) {
-      const hlBox = document.createElement("div");
-      hlBox.style.cssText =
-        "margin-top:10px;background:#020617;border:1px solid #1e293b;border-radius:10px;padding:8px 10px;";
-      const hlTitle = document.createElement("div");
-      hlTitle.style.cssText = "font-size:11px;font-weight:700;color:#fda4af;margin-bottom:4px;";
-      hlTitle.textContent = "Tín hiệu rủi ro phát hiện trong hội thoại:";
-      hlBox.appendChild(hlTitle);
-
-      highlights.slice(0, 6).forEach((hl) => {
-        const line = document.createElement("div");
-        line.style.cssText = "font-size:11.5px;color:#fde68a;margin-top:2px;";
-        line.textContent = `• "${hl.phrase}" — ${hl.reason}`;
-        hlBox.appendChild(line);
-      });
-      card.appendChild(hlBox);
-    }
-
     const questions = Array.isArray(data.counter_questions) ? data.counter_questions : [];
     if (questions.length > 0) {
       const qBox = document.createElement("div");
@@ -737,41 +760,6 @@
         qBox.appendChild(qBtn);
       });
       card.appendChild(qBox);
-    }
-
-    if (verdict !== "SAFE") {
-      const footer = document.createElement("div");
-      footer.style.cssText = "margin-top:10px;display:flex;gap:8px;";
-      const buddyBtn = createStyledButton(
-        "🚨 Báo bạn thân ẩn danh (Telegram)",
-        "flex:1;padding:7px 10px;border:none;border-radius:8px;background:#4f46e5;" +
-          "color:#fff;font-weight:700;font-size:11.5px;cursor:pointer;",
-        () => {
-          buddyBtn.textContent = "Đang gửi (đã ẩn thông tin cá nhân)...";
-          chrome.runtime.sendMessage(
-            {
-              type: "SEND_BUDDY_ALERT",
-              mentorAlias: detectChatPartnerName(activeCtx),
-              message: data.buddy_alert_text || sourceText.slice(0, 500),
-              threadId: data.thread_id || null,
-            },
-            (resp) => {
-              if (resp && resp.ok && resp.data) {
-                buddyBtn.textContent = resp.data.telegram_dispatched
-                  ? "✅ Đã gửi Telegram bạn thân (đã ẩn thông tin cá nhân)!"
-                  : "✅ Đã ẩn thông tin cá nhân & copy cảnh báo!";
-                if (resp.data.masked_alert_text) {
-                  navigator.clipboard.writeText(resp.data.masked_alert_text).catch(() => {});
-                }
-              } else {
-                buddyBtn.textContent = "⚠️ Không gửi được (kiểm tra máy chủ cục bộ)";
-              }
-            }
-          );
-        }
-      );
-      footer.appendChild(buddyBtn);
-      card.appendChild(footer);
     }
 
     const privacyNote = document.createElement("div");
@@ -835,13 +823,53 @@
     document.body.appendChild(card);
   }
 
+  function sendRuntimeMessageSafe(payload, onDone, timeoutMs = 12000) {
+    let settled = false;
+    const finish = (resp, errInfo = null) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      onDone(resp, errInfo);
+    };
+
+    const timer = setTimeout(() => {
+      finish(null, { timeout: true });
+    }, timeoutMs);
+
+    try {
+      if (!chrome?.runtime?.id) {
+        finish(null, { invalidated: true });
+        return;
+      }
+      chrome.runtime.sendMessage(payload, (resp) => {
+        const lastErr = chrome.runtime?.lastError;
+        if (lastErr) {
+          const msg = String(lastErr.message || "");
+          finish(null, { invalidated: /invalidated/i.test(msg), error: msg });
+          return;
+        }
+        finish(resp || null, null);
+      });
+    } catch (err) {
+      const msg = String(err || "");
+      finish(null, { invalidated: /invalidated/i.test(msg), error: msg });
+    }
+  }
+
   // ------------------------------------------------------------------
   // 3 Independent Scan Triggers (User-Initiated ONLY)
   // ------------------------------------------------------------------
   function triggerScanText(text, scannedLinesCount = 1, scanOptions = {}) {
     const cleaned = String(text || "").trim();
     const scanMode = scanOptions.mode || "selection";
-    const activeCtx = scanOptions.context || null;
+    let activeCtx = scanOptions.context || null;
+    if (!activeCtx && window.location.hostname.toLowerCase().includes("facebook.com")) {
+      const selNode = window.getSelection()?.anchorNode;
+      const popup = findActiveFacebookChatDialog();
+      if (popup && selNode && popup.partnerRoot?.contains(selNode)) {
+        activeCtx = popup;
+      }
+    }
 
     if (!cleaned) {
       renderLoadingCard(
@@ -862,25 +890,35 @@
 
     renderLoadingCard(`🛡️ MentorShield đang kiểm tra (${partner})...`, loadingDetail);
 
-    chrome.runtime.sendMessage(
+    sendRuntimeMessageSafe(
       {
         type: "ANALYZE_TEXT",
         text: cleaned,
         pageUrl: window.location.href,
         mentorAlias: partner,
       },
-      (resp) => {
-        if (chrome.runtime.lastError || !resp || !resp.ok) {
-          renderThreadResultCard(
-            localFallbackAnalyze(cleaned),
-            cleaned,
-            scannedLinesCount,
-            scanOptions
-          );
+      (resp, errInfo) => {
+        if (!resp || !resp.ok) {
+          const fallback = localFallbackAnalyze(cleaned);
+          if (errInfo?.invalidated) {
+            fallback.legal_risk_summary =
+              `${fallback.legal_risk_summary} (Lưu ý: Tiện ích vừa được tải lại — nhấn F5 tải lại trang để kết nối lại máy chủ phân tích.)`;
+          } else if (errInfo?.timeout) {
+            fallback.legal_risk_summary =
+              `${fallback.legal_risk_summary} (Máy chủ phân tích phản hồi chậm — đang hiển thị kết quả kiểm tra nhanh cục bộ.)`;
+          }
+          renderThreadResultCard(fallback, cleaned, scannedLinesCount, {
+            ...scanOptions,
+            context: activeCtx,
+          });
           return;
         }
-        renderThreadResultCard(resp.data, cleaned, scannedLinesCount, scanOptions);
-      }
+        renderThreadResultCard(resp.data, cleaned, scannedLinesCount, {
+          ...scanOptions,
+          context: activeCtx,
+        });
+      },
+      18000
     );
   }
 
@@ -924,22 +962,26 @@
   function triggerScanUrl(url) {
     removeElementById(PILL_ID);
     renderLoadingCard("🛡️ MentorShield đang kiểm tra liên kết...");
-    chrome.runtime.sendMessage({ type: "ANALYZE_URL", url }, (resp) => {
-      if (chrome.runtime.lastError || !resp || !resp.ok) {
-        renderUrlResultCard({
-          etld_plus_one: "offline",
-          verdict: "SUSPICIOUS",
-          risk_score: 40,
-          findings: [
-            {
-              detail: "Không kết nối được máy chủ phân tích cục bộ http://127.0.0.1:8000.",
-            },
-          ],
-        });
-        return;
-      }
-      renderUrlResultCard(resp.data);
-    });
+    sendRuntimeMessageSafe(
+      { type: "ANALYZE_URL", url },
+      (resp) => {
+        if (!resp || !resp.ok) {
+          renderUrlResultCard({
+            etld_plus_one: "offline",
+            verdict: "SUSPICIOUS",
+            risk_score: 40,
+            findings: [
+              {
+                detail: "Không kết nối được máy chủ phân tích cục bộ http://127.0.0.1:8000.",
+              },
+            ],
+          });
+          return;
+        }
+        renderUrlResultCard(resp.data);
+      },
+      10000
+    );
   }
 
   // ------------------------------------------------------------------

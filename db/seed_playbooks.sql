@@ -64,6 +64,147 @@ VALUES
         "Em thấy màn hình cấp quyền yêu cầu đọc toàn bộ Gmail và Drive cá nhân, không đúng với mục đích chỉ xác minh trạng thái sinh viên ạ.",
         "Anh gửi giúp em thông báo chính thức trên cổng thông tin hoặc email domain chính thức của trường để em đối chiếu nhé."
     ]'::jsonb
+),
+(
+    'VN-POLICE-VNEID',
+    'Mao danh Cong an / Vien kiem sat / VNeID de doa dieu tra, yeu cau cai app hoac chuyen tien',
+    '{
+        "scam_category": "IMPERSONATION",
+        "severity": "CRITICAL",
+        "trigger_patterns": ["lien quan duong day rua tien", "lenh bat tam giam", "chung minh trong sach", "cai app dich vu cong", "dichvucong.apk", "cap nhat vneid muc 2 qua link"],
+        "context_patterns": ["khong duoc noi voi gia dinh", "bao mat vu an", "can bo dieu tra"]
+    }'::jsonb,
+    'Co quan Cong an va Vien kiem sat khong bao gio lam viec qua video/chat, khong gui file APK ngoai cua hang ung dung va tuyet doi khong yeu cau chuyen tien chung minh trong sach.',
+    '[
+        "Nếu có giấy triệu tập chính thức, vui lòng gửi văn bản về công an phường nơi em cư trú để em đến làm việc trực tiếp cùng gia đình.",
+        "Em chỉ cập nhật VNeID trực tiếp tại công an xã/phường hoặc ứng dụng chính thức, không cài file từ link lạ."
+    ]'::jsonb
+),
+(
+    'VN-FAKE-TASK-CTV',
+    'Lua dao viec nhe luong cao / cong tac vien lam nhiem vu dat don ao',
+    '{
+        "scam_category": "FAKE_RECRUITMENT_JOB",
+        "severity": "CRITICAL",
+        "trigger_patterns": ["lam nhiem vu nhan hoa hong", "nap tien lam nhiem vu", "don hang loi can nap", "nap them de mo khoa rut tien", "like video nhan tien"],
+        "context_patterns": ["hoa hong 20%", "nhom telegram", "rut goc lan lai"]
+    }'::jsonb,
+    'Bay cong tac vien tra thuong nho ban dau roi yeu cau nap so tien lon hon va lay co loi thao tac de khoa rut tien.',
+    '[
+        "Công việc hợp pháp không bao giờ yêu cầu người lao động nạp tiền túi để làm nhiệm vụ hoặc mở khóa rút lương, mình xin từ chối nhé."
+    ]'::jsonb
+),
+(
+    'VN-CRYPTO-FOREX-VIP',
+    'Lua dao dau tu san tai chinh / Crypto / nhom VIP doc lenh lai cao bat thuong',
+    '{
+        "scam_category": "ABNORMAL_INVESTMENT",
+        "severity": "CRITICAL",
+        "trigger_patterns": ["chuyen gia doc lenh", "cam ket loi nhuan", "dong thue thu nhap de rut tien", "phi giai ngan rut von", "keo 1-1 bao thang"],
+        "context_patterns": ["nhom vip", "khong bao gio lo", "rut thu lan dau"]
+    }'::jsonb,
+    'San dau tu lua dao dung nhom VIP doc lenh bao thang, cho rut nho ban dau roi khoa rut va ep dong thue/phi giai ngan.',
+    '[
+        "Không có kênh đầu tư hợp pháp nào cam kết lợi nhuận siêu cao hay bắt nạp thêm tiền bên ngoài để đóng thuế rút tiền."
+    ]'::jsonb
+),
+(
+    'VN-SHIPPER-MEMBER-TRAP',
+    'Gia danh Shipper giao hang hoac lua bam link huy goi hoi vien tru phi hang thang',
+    '{
+        "scam_category": "IMPERSONATION",
+        "severity": "HIGH",
+        "trigger_patterns": ["huy goi hoi vien giao hang", "tru phi hoi vien hang thang", "gui nham so tai khoan hoi vien", "bam link huy dang ky shipper"],
+        "context_patterns": ["shipper", "giao hang", "tu dong gia han"]
+    }'::jsonb,
+    'Ke gian gia danh shipper doa bi tru phi hoi vien hang thang de du bam link gia mao hoac chia se man hinh chiem quyen tai khoan.',
+    '[
+        "Mình sẽ tự kiểm tra đơn hàng trực tiếp trên ứng dụng mua sắm chính thức, không bấm đường link lạ hay cài app hủy hội viên."
+    ]'::jsonb
+),
+(
+    'VN-FAMILY-EMERGENCY-MULE',
+    'Mao danh nguoi than / ban be muon tien gap hoac bao tai nan benh vien',
+    '{
+        "scam_category": "IMPERSONATION",
+        "severity": "CRITICAL",
+        "trigger_patterns": ["con chi bi tai nan", "chuyen gap vien phi", "tai khoan cu bi khoa", "may dang hu mic khong goi duoc"],
+        "context_patterns": ["chuyen gap", "dung goi dien", "phau thuat gap"]
+    }'::jsonb,
+    'Tai khoan nguoi than/ban be co the bi chiem doat hoac gia mao de ep chuyen tien gap vao tai khoan la trong khi ne goi xac minh truc tiep.',
+    '[
+        "Cho mình gọi điện thoại thường hoặc gọi video trực tiếp 10 giây để xác nhận đúng người trước khi chuyển tiền nhé."
+    ]'::jsonb
+),
+(
+    'VN-ROMANCE-CUSTOMS-GIFT',
+    'Lua dao tinh cam / qua tang ket hai quan doi phi thong quan hoac ru dau tu chung',
+    '{
+        "scam_category": "ROMANCE_SCAM",
+        "severity": "HIGH",
+        "trigger_patterns": ["gui qua bi ket hai quan", "dong phi thong quan nhan qua", "phi hai quan nhan kien hang", "dau tu cung anh cho tuong lai"],
+        "context_patterns": ["anh yeu em", "giu bi mat", "chuyen khoan phi"]
+    }'::jsonb,
+    'Bay tinh cam dung chuyen qua ket hai quan doi phi thong quan vao tai khoan ca nhan hoac du dau tu chung tren san gia.',
+    '[
+        "Hải quan không bao giờ yêu cầu chuyển khoản phí thông quan vào tài khoản cá nhân; mình xin từ chối giao dịch này nhé."
+    ]'::jsonb
+),
+(
+    'VN-STUDENT-RENTAL-DEPOSIT',
+    'Lua dao sinh vien dat coc giu phong tro / ve xe gia re truoc khi xem truc tiep',
+    '{
+        "scam_category": "TRANSACTION_SCAM",
+        "severity": "HIGH",
+        "trigger_patterns": ["chuyen coc giu phong truoc", "coc truoc moi cho xem phong", "chu nha di cong tac khong xem duoc", "khong coc la cho nguoi khac thue"],
+        "context_patterns": ["phong dep gia re", "nhieu nguoi hoi lam", "chuyen khoan ngay"]
+    }'::jsonb,
+    'Ke gian dang phong dep gia re bat thuong va tao ap luc chuyen coc giu cho truoc khi xem phong truc tiep roi chan lien lac.',
+    '[
+        "Mình chỉ đặt cọc sau khi đến xem phòng trực tiếp, gặp đúng chủ nhà và ký biên nhận rõ ràng nhé."
+    ]'::jsonb
+),
+(
+    'VN-BANK-SIM-EVN-PHISH',
+    'Mao danh ngan hang / nha mang / dien luc doa khoa SIM, khoa tai khoan, cat dien sau 2 gio',
+    '{
+        "scam_category": "ACCOUNT_TAKEOVER",
+        "severity": "CRITICAL",
+        "trigger_patterns": ["khoa sim sau 2 gio", "cat dien trong 2 gio", "bam link cap nhat sinh trac hoc", "nhap ma otp xac thuc chong khoa"],
+        "context_patterns": ["het han hom nay", "bi khoa vinh vien", "chia se man hinh"]
+    }'::jsonb,
+    'Ngan hang, nha mang va dien luc khong bao gio gui link la yeu cau nhap OTP hay doa cat dien/khoa SIM trong 2 gio qua tin nhan.',
+    '[
+        "Mình sẽ tự mở ứng dụng chính thức của ngân hàng/điện lực hoặc gọi số tổng đài in trên thẻ/hóa đơn để kiểm tra."
+    ]'::jsonb
+),
+(
+    'VN-RECOVERY-SCAM',
+    'Lua dao lay lai tien bi lua gia danh luat su hoac co quan an ninh mang',
+    '{
+        "scam_category": "IMPERSONATION",
+        "severity": "CRITICAL",
+        "trigger_patterns": ["ho tro lay lai tien bi lua", "thu hoi tien treo tren mang", "nap phi ho so de thu hoi tien", "phi kich hoat he thong lay lai tien"],
+        "context_patterns": ["cam ket lay lai 100%", "dong phi truoc", "giai ngan trong ngay"]
+    }'::jsonb,
+    'Bay lua chong lua nham vao nan nhan mat tien, hua thu hoi 100% nhung doi dong phi kich hoat/phi ho so truoc.',
+    '[
+        "Cơ quan chức năng không bao giờ thu phí kích hoạt hệ thống online để thu hồi tiền bị lừa; mình sẽ trình báo trực tiếp tại công an địa phương."
+    ]'::jsonb
+),
+(
+    'VN-VOTE-CONTEST-HIJACK',
+    'Lua dao binh chon cuoc thi mau nhi / tai nang online de chiem tai khoan mang xa hoi',
+    '{
+        "scam_category": "ACCOUNT_TAKEOVER",
+        "severity": "CRITICAL",
+        "trigger_patterns": ["binh chon cho be", "bam link vote cho con", "cuoc thi mau nhi", "nhap ma xac thuc de binh chon", "dang nhap facebook de vote"],
+        "context_patterns": ["sap het gio binh chon", "thieu vai phieu nua", "nho ban vote giup"]
+    }'::jsonb,
+    'Link binh chon gia mao yeu cau dang nhap Facebook/Zalo va nhap ma OTP de chiem tai khoan di vay tien nguoi quen.',
+    '[
+        "Sao bình chọn cuộc thi lại yêu cầu đăng nhập mật khẩu và nhập mã OTP? Mình không đăng nhập vào trang lạ đâu nhé."
+    ]'::jsonb
 )
 ON CONFLICT (code) DO UPDATE SET
     title = EXCLUDED.title,

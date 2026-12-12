@@ -1,0 +1,85 @@
+[
+  {
+    "code": "CUSTOM-EXAM-LEAK-SCAM",
+    "title": "Lừa đảo bán đề thi nội bộ hoặc nhận chạy điểm rèn luyện trước kỳ thi",
+    "scam_category": "TRANSACTION_SCAM",
+    "severity": "HIGH",
+    "trigger_patterns": [
+      "ban de thi noi bo",
+      "chay diem ren luyen",
+      "sua diem tren he thong truong",
+      "lo de thi cuoi ky",
+      "chuyen coc mua de thi"
+    ],
+    "context_patterns": [
+      "bao dau 100%",
+      "giu bi mat",
+      "chuyen truoc 50%",
+      "quen giang vien"
+    ],
+    "example_utterances": [
+      "Anh có nguồn lộ đề thi cuối kỳ nội bộ bao đậu 100%, em chuyển cọc mua đề thi 500k trước rồi anh gửi file PDF, nhớ giữ bí mật nhé.",
+      "Bên anh nhận chạy điểm rèn luyện và sửa điểm trên hệ thống trường, đóng trước 1 triệu trong hôm nay là chốt danh sách."
+    ],
+    "risk_explanation": "Các lời rao bán đề thi nội bộ hoặc nhận sửa điểm trên hệ thống trường đều là lừa đảo chiếm đoạt tiền cọc và có thể khiến sinh viên bị kỷ luật học vụ nghiêm trọng.",
+    "counter_questions": [
+      "Mình không mua bán đề thi hay nhờ can thiệp điểm số trái quy định đâu nhé.",
+      "Mình sẽ tự ôn tập theo đề cương chính thức của giảng viên và khoa."
+    ]
+  },
+  {
+    "code": "CUSTOM-SCHOLARSHIP-FEE-SCAM",
+    "title": "Lừa đảo thông báo trúng học bổng hoặc trại hè quốc tế đòi nộp phí giữ suất gấp",
+    "scam_category": "IMPERSONATION",
+    "severity": "CRITICAL",
+    "trigger_patterns": [
+      "dong phi giu suat hoc bong",
+      "chuyen phi ho so hoc bong gap",
+      "trung hoc bong toan phan can dong phi",
+      "chung minh tai chinh de nhan hoc bong",
+      "nap phi xac nhan trai he quoc te"
+    ],
+    "context_patterns": [
+      "han chot 2 gio",
+      "mat suat hoc bong",
+      "chuyen vao tai khoan ca nhan",
+      "dung hoi phong dao tao"
+    ],
+    "example_utterances": [
+      "Chúc mừng em trúng học bổng toàn phần trao đổi sinh viên, em cần đóng phí giữ suất học bổng 4 triệu vào tài khoản thủ quỹ trong 2 giờ kẻo mất suất.",
+      "Em chuyển tiền chứng minh tài chính để nhận học bổng quốc tế ngay hôm nay, xong hội đồng sẽ hoàn lại kèm tiền tài trợ."
+    ],
+    "risk_explanation": "Học bổng chính thức của nhà trường và tổ chức giáo dục không bao giờ yêu cầu sinh viên chuyển 'phí giữ suất' hay 'tiền chứng minh tài chính' vào tài khoản cá nhân với áp lực thời gian gấp.",
+    "counter_questions": [
+      "Em sẽ liên hệ trực tiếp Phòng Công tác Sinh viên hoặc Phòng Hợp tác Quốc tế của trường để xác minh thông báo học bổng này nhé.",
+      "Tại sao học bổng chính thức lại yêu cầu chuyển phí giữ suất vào tài khoản cá nhân thay vì có thông báo trên cổng thông tin trường?"
+    ]
+  },
+  {
+    "code": "CUSTOM-RENT-BANK-ACCOUNT",
+    "title": "Thuê hoặc mua lại tài khoản ngân hàng, thẻ ATM hoặc SIM chính chủ sinh viên",
+    "scam_category": "TRANSACTION_SCAM",
+    "severity": "CRITICAL",
+    "trigger_patterns": [
+      "thue tai khoan ngan hang sinh vien",
+      "mua lai the atm chinh chu",
+      "cho thue tai khoan nhan tien moi thang",
+      "mo sim chinh chu ban lai",
+      "ban tai khoan ngan hang lay hoa hong"
+    ],
+    "context_patterns": [
+      "khong can lam gi",
+      "nhan 1 trieu moi thang",
+      "chi dung nhan thanh toan",
+      "giao mat khau va otp"
+    ],
+    "example_utterances": [
+      "Bên anh thuê tài khoản ngân hàng sinh viên giá 2 triệu mỗi tháng, em chỉ cần mở tài khoản chính chủ giao mật khẩu và OTP, không cần làm gì cả.",
+      "Có mua lại thẻ ATM chính chủ và SIM sinh viên số lượng lớn, trả tiền mặt ngay."
+    ],
+    "risk_explanation": "Cho thuê hoặc bán tài khoản ngân hàng/SIM chính chủ là hành vi tiếp tay cho tội phạm rửa tiền và lừa đảo công nghệ cao, có thể bị truy cứu trách nhiệm hình sự và bị phong tỏa giao dịch ngân hàng vĩnh viễn.",
+    "counter_questions": [
+      "Pháp luật nghiêm cấm hành vi mua bán, cho thuê tài khoản ngân hàng và SIM chính chủ, mình từ chối hoàn toàn nhé."
+    ]
+  }
+]
