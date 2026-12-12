@@ -39,7 +39,8 @@ _PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
         "cccd",
         re.compile(
             r"(?i)\b((?:cccd|cmnd|căn\s*cước(?:\s*công\s*dân)?|can\s*cuoc(?:\s*cong\s*dan)?)"
-            r"\s*(?:[:=\-]|l[aà])*\s*)(?:(?:\d[\s.\-]?){11}\d|(?:\d[\s.\-]?){8}\d)(?!\d)"
+            r"\s*(?:(?:c[uủ]a\s+)?(?:em|anh|ch[iị]|m[iì]nh|t[oô]i)\s+)?"
+            r"(?:[:=\-]|l[aà])*\s*)(?:(?:\d[\s.\-]?){11}\d|(?:\d[\s.\-]?){8}\d)(?!\d)"
         ),
         r"\1[CCCD_MASKED]",
     ),
@@ -47,8 +48,9 @@ _PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
         "bank_account",
         re.compile(
             r"(?i)\b((?:stk|số\s*tài\s*khoản|so\s*tai\s*khoan|tài\s*khoản\s*ngân\s*hàng|"
-            r"tai\s*khoan\s*ngan\s*hang|số\s*thẻ|so\s*the)\s*(?:[:=\-]|l[aà])*\s*)"
-            r"(?:\d[\s.\-]?){8,18}\d(?!\d)"
+            r"tai\s*khoan\s*ngan\s*hang|số\s*thẻ|so\s*the)"
+            r"\s*(?:(?:c[uủ]a\s+)?(?:em|anh|ch[iị]|m[iì]nh|t[oô]i)\s+)?"
+            r"(?:[:=\-]|l[aà])*\s*)(?:\d[\s.\-]?){8,18}\d(?!\d)"
         ),
         r"\1[CARD_OR_ACCOUNT_MASKED]",
     ),
@@ -56,7 +58,9 @@ _PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
         "mssv",
         re.compile(
             r"(?i)\b((?:mssv|mã\s*(?:số\s*)?sinh\s*viên|ma\s*(?:so\s*)?sinh\s*vien|"
-            r"mã\s*sv|ma\s*sv)\s*(?:[:=\-]|l[aà])*\s*)([A-Z0-9]{6,12})\b"
+            r"mã\s*sv|ma\s*sv)"
+            r"\s*(?:(?:c[uủ]a\s+)?(?:em|anh|ch[iị]|m[iì]nh|t[oô]i)\s+)?"
+            r"(?:[:=\-]|l[aà])*\s*)([A-Z0-9]{6,12})\b"
         ),
         r"\1[MSSV_MASKED]",
     ),

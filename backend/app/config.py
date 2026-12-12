@@ -49,6 +49,8 @@ class Settings:
     )
     rate_limit_max_requests: int = _parse_int("RATE_LIMIT_MAX_REQUESTS", 30)
     rate_limit_window_seconds: int = _parse_int("RATE_LIMIT_WINDOW_SECONDS", 60)
+    telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    default_buddy_chat_id: str = os.getenv("DEFAULT_BUDDY_CHAT_ID", "")
 
 
 def get_settings() -> Settings:

@@ -35,6 +35,7 @@ class BuddyAlertRequest(BaseModel):
     mentor_alias: str = Field(default="Mentor", min_length=1, max_length=120)
     message: str = Field(..., min_length=1, max_length=4000)
     buddy_channel: Literal["telegram", "clipboard", "class_group"] = "telegram"
+    buddy_telegram_id: str | None = Field(default=None, max_length=64)
 
 
 class BuddyAlertResponse(BaseModel):
@@ -42,6 +43,7 @@ class BuddyAlertResponse(BaseModel):
     buddy_channel: str
     masked_alert_text: str
     redactions_applied: int
+    telegram_dispatched: bool = False
 
 
 class RegisterRequest(BaseModel):
