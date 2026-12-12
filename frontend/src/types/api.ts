@@ -84,12 +84,20 @@ export interface AnalyzeUrlResponse {
   findings: UrlFinding[];
 }
 
+export type ThreadEventResult = Partial<
+  Omit<AnalyzeThreadResponse, "verdict"> &
+    Omit<AnalyzeArtifactResponse, "verdict"> &
+    Omit<AnalyzeUrlResponse, "verdict"> & {
+      verdict: ThreadVerdict | ArtifactVerdict;
+    }
+>;
+
 export interface ThreadEventItem {
   source_device: SourceDevice;
   event_type: "text" | "screenshot" | "artifact" | "url";
   created_at: string;
   summary?: string;
-  result: Partial<AnalyzeThreadResponse & AnalyzeArtifactResponse & AnalyzeUrlResponse>;
+  result: ThreadEventResult;
 }
 
 export interface MentorThreadSummary {
