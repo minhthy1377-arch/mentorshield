@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <style>
       body {
-        width: 280px;
+        width: 310px;
         margin: 0;
         padding: 14px;
         font-family: system-ui, sans-serif;
@@ -12,7 +12,19 @@
         color: #f8fafc;
       }
       .title { font-size: 15px; font-weight: 700; color: #fb7185; }
-      .sub { font-size: 12px; color: #94a3b8; margin: 6px 0 12px; line-height: 1.4; }
+      .sub { font-size: 11.5px; color: #94a3b8; margin: 6px 0 10px; line-height: 1.4; }
+      textarea {
+        width: 100%;
+        box-sizing: border-box;
+        background: #020617;
+        color: #f8fafc;
+        border: 1px solid #334155;
+        border-radius: 8px;
+        padding: 8px;
+        font-size: 12px;
+        resize: vertical;
+        margin-bottom: 8px;
+      }
       button {
         width: 100%;
         padding: 8px 10px;
@@ -25,16 +37,30 @@
       }
       .primary { background: #e11d48; color: #fff; }
       .secondary { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; }
+      .result {
+        display: none;
+        background: #020617;
+        border: 1px solid #334155;
+        border-radius: 8px;
+        padding: 8px;
+        font-size: 11.5px;
+        line-height: 1.45;
+        margin-bottom: 8px;
+        white-space: pre-line;
+      }
     </style>
   </head>
   <body>
-    <div class="title">MentorShield In-Chat Guard</div>
+    <div class="title">🛡️ MentorShield In-Chat Guard</div>
     <div class="sub">
-      Im lặng ở Pha 1–2. Tự bật cảnh báo khi phát hiện đứng tên tài khoản, gắn thẻ Ads, plugin nội bộ hoặc OAuth nguy hiểm.
+      Bấm nút dưới để quét <b>toàn bộ hội thoại đang mở</b> (Zalo / Messenger / Facebook / Discord / Telegram Web), hoặc dán nhanh đoạn chat:
     </div>
-    <button class="primary" id="open-analyze">Mở Trung tâm Soi (/analyze)</button>
-    <button class="secondary" id="open-threads">Xem Hồ sơ Mentor (/threads)</button>
-    <button class="secondary" id="open-sandbox">Mở Demo Sandbox (/sandbox)</button>
+    <button class="primary" id="scan-active-chat">🛡️ Quét nguyên hội thoại đang mở</button>
+    <textarea id="quick-input" rows="3" placeholder="Hoặc dán nhanh đoạn tin nhắn nghi ngờ để soi ngay..."></textarea>
+    <button class="secondary" id="quick-scan">Soi đoạn chat vừa dán</button>
+    <div class="result" id="quick-result"></div>
+    <button class="secondary" id="open-docs">Mở API Swagger (localhost:8000/docs)</button>
+    <button class="secondary" id="open-analyze">Mở Web App (/analyze)</button>
     <script src="popup.js"></script>
   </body>
 </html>
