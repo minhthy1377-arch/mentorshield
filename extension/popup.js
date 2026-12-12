@@ -11,6 +11,13 @@ scanActiveChatBtn?.addEventListener("click", () => {
     const tabId = tabs?.[0]?.id;
     if (!tabId) return;
     chrome.tabs.sendMessage(tabId, { type: "SCAN_FULL_CONVERSATION" }, () => {
+      if (chrome.runtime.lastError && resultEl) {
+        resultEl.style.display = "block";
+        resultEl.style.borderColor = "#f59e0b";
+        resultEl.textContent =
+          "Tab hiện tại chưa phải khung hội thoại được hỗ trợ (Zalo, Messenger, Facebook, Discord, Telegram Web, Gmail). Hãy mở khung chat hoặc dán tin nhắn vào ô bên dưới.";
+        return;
+      }
       window.close();
     });
   });
