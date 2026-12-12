@@ -17,6 +17,7 @@ import { QrScannerModal } from "../components/QrScannerModal";
 import { XRayText } from "../components/XRayText";
 import { DEMO_LEGIT_MESSAGES, DEMO_LONGCON_MESSAGES } from "../data/mockData";
 import {
+  RateLimitError,
   analyzeArtifactApi,
   analyzeThreadApi,
   analyzeUrlApi,
@@ -68,6 +69,7 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
   const [urlResult, setUrlResult] = useState<AnalyzeUrlResponse | null>(null);
   const [qrOpen, setQrOpen] = useState(false);
   const [loadingArtifact, setLoadingArtifact] = useState(false);
+  const [rateLimitMsg, setRateLimitMsg] = useState<string | null>(null);
 
   // Handle incoming Extension nudge or PWA Share Target data
   useEffect(() => {
@@ -125,6 +127,7 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
   };
 
   const handleAnalyzeChat = async (customMessages?: ThreadMessage[]) => {
+    setRateLimitMsg(null);
     setLoadingChat(true);
     try {
       const messages = customMessages || parseChatLinesToMessages(chatText);
@@ -137,6 +140,9 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
       });
       onModeChange(mode);
       setChatResult(data);
+    } catch (e) {
+      if (e instanceof RateLimitError) setRateLimitMsg(e.message);
+      else throw e;
     } finally {
       setLoadingChat(false);
     }
@@ -158,11 +164,15 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
   const handleScanFile = async (fileToScan?: File) => {
     const f = fileToScan || selectedFile;
     if (!f) return;
+    setRateLimitMsg(null);
     setLoadingArtifact(true);
     try {
       const { data, mode } = await analyzeArtifactApi(f, sourceDevice, threadIdParam);
       onModeChange(mode);
       setArtifactResult(data);
+    } catch (e) {
+      if (e instanceof RateLimitError) setRateLimitMsg(e.message);
+      else throw e;
     } finally {
       setLoadingArtifact(false);
     }
@@ -171,9 +181,19 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
   const handleScanUrl = async (targetUrl?: string) => {
     const u = (targetUrl || urlInput).trim();
     if (!u) return;
-    const { data, mode } = await analyzeUrlApi(u, sourceDevice, threadIdParam);
-    onModeChange(mode);
-    setUrlResult(data);
+    setRateLimitMsg(null);
+    try {
+      const { data, mode } = await analyzeUrlApi(u, sourceDevice, threadIdParam);
+      onModeChange(mode);
+      setUrlResult(data);
+    } catch (e) {
+      if (e instanceof RateLimitError) {
+        setRateLimitMsg(e.message);
+        setUrlResult(null);
+      } else {
+        throw e;
+      }
+    }
   };
 
   return (
@@ -214,6 +234,12 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
           </button>
         </div>
       </div>
+
+      {rateLimitMsg && (
+        <div className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-3 text-xs text-amber-200">
+          ⏳ {rateLimitMsg}
+        </div>
+      )}
 
       {activeTab === "chat" ? (
         <div className="grid gap-5 lg:grid-cols-12">
