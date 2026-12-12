@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "MentorShield In-Chat Guard",
   "version": "1.1.0",
-  "description": "Bôi đen đoạn chat trên Messenger/Facebook/Zalo/Discord/Telegram Web để soi Long-Con 4 Pha ngay tại chỗ (100% riêng tư, đối phương không biết).",
+  "description": "Bôi đen đoạn chat trên Messenger/Facebook/Zalo/Discord/Telegram Web để phát hiện dấu hiệu lừa đảo ngay tại chỗ (100% riêng tư, đối phương không biết).",
   "permissions": ["activeTab", "contextMenus"],
   "host_permissions": [
     "http://127.0.0.1:8000/*",

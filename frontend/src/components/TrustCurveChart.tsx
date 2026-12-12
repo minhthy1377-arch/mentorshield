@@ -40,26 +40,26 @@ export const TrustCurveChart: React.FC<TrustCurveChartProps> = ({ events }) => {
     <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-slate-200">
-          Đường cong Rủi ro & Điểm gãy 4 Pha theo thời gian
+          Biểu đồ Mức rủi ro theo thời gian
         </h3>
         <div className="flex items-center gap-3 text-[11px] text-slate-400">
           <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" /> Pha 1
+            <span className="h-2 w-2 rounded-full bg-emerald-500" /> An toàn
           </span>
           <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-yellow-400" /> Pha 2
+            <span className="h-2 w-2 rounded-full bg-yellow-400" /> Theo dõi
           </span>
           <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-orange-400" /> Pha 3
+            <span className="h-2 w-2 rounded-full bg-orange-400" /> Cảnh báo
           </span>
           <span className="flex items-center gap-1">
-            <span className="h-2 w-2 rounded-full bg-rose-500" /> Pha 4 Điểm Gãy
+            <span className="h-2 w-2 rounded-full bg-rose-500" /> Nguy hiểm
           </span>
         </div>
       </div>
 
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full overflow-visible">
-        {/* Phase threshold bands */}
+        {/* Risk threshold line */}
         <line
           x1={padX}
           y1={padY + plotH * 0.3}
@@ -70,7 +70,7 @@ export const TrustCurveChart: React.FC<TrustCurveChartProps> = ({ events }) => {
           strokeOpacity="0.45"
         />
         <text x={4} y={padY + plotH * 0.3 + 4} fill="#fb7185" fontSize="10">
-          70+ Gãy
+          70+ Cao
         </text>
         <line
           x1={padX}

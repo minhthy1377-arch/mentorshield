@@ -21,11 +21,11 @@ interface ThreadsPageProps {
   onModeChange: (mode: "live" | "mock") => void;
 }
 
-const PHASE_BADGE: Record<number, { label: string; cls: string }> = {
-  1: { label: "Pha 1: Tạo ơn nghĩa", cls: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30" },
-  2: { label: "Pha 2: Mồi uy tín", cls: "bg-yellow-500/15 text-yellow-300 ring-yellow-500/30" },
-  3: { label: "Pha 3: Cô lập", cls: "bg-orange-500/15 text-orange-300 ring-orange-500/30" },
-  4: { label: "Pha 4: Điểm Gãy", cls: "bg-rose-500/20 text-rose-300 ring-rose-500/40" },
+const RISK_BADGE: Record<number, { label: string; cls: string }> = {
+  1: { label: "An toàn", cls: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30" },
+  2: { label: "Cần theo dõi", cls: "bg-yellow-500/15 text-yellow-300 ring-yellow-500/30" },
+  3: { label: "Cảnh báo", cls: "bg-orange-500/15 text-orange-300 ring-orange-500/30" },
+  4: { label: "Nguy hiểm", cls: "bg-rose-500/20 text-rose-300 ring-rose-500/40" },
 };
 
 export const ThreadsPage: React.FC<ThreadsPageProps> = ({ onModeChange }) => {
@@ -74,7 +74,7 @@ export const ThreadsPage: React.FC<ThreadsPageProps> = ({ onModeChange }) => {
             Hồ sơ Mentor / Dự án dài ngày
           </h1>
           <p className="text-xs text-slate-400 sm:text-sm">
-            Theo dõi xuyên nhiều ngày trên PC & Điện thoại — không báo nhầm Mentor tốt, chỉ bật đỏ khi có Điểm gãy Pha 4.
+            Theo dõi xuyên nhiều ngày trên PC & Điện thoại — không báo nhầm người tốt, chỉ cảnh báo khi xuất hiện dấu hiệu lừa đảo.
           </p>
         </div>
         <button
@@ -121,7 +121,7 @@ export const ThreadsPage: React.FC<ThreadsPageProps> = ({ onModeChange }) => {
         {/* Left: Mentor Threads List */}
         <div className="space-y-3 lg:col-span-5">
           {threads.map((t) => {
-            const badge = PHASE_BADGE[t.current_phase] || PHASE_BADGE[1];
+            const badge = RISK_BADGE[t.current_phase] || RISK_BADGE[1];
             const isSelected = selected?.id === t.id;
             return (
               <button
@@ -158,7 +158,7 @@ export const ThreadsPage: React.FC<ThreadsPageProps> = ({ onModeChange }) => {
                     )}
                   </span>
                   <span className="font-mono font-bold text-slate-200">
-                    {t.max_risk_score}/100
+                    Mức rủi ro: {t.max_risk_score}/100
                   </span>
                 </div>
               </button>
@@ -245,7 +245,7 @@ export const ThreadsPage: React.FC<ThreadsPageProps> = ({ onModeChange }) => {
             </>
           ) : (
             <div className="flex h-60 items-center justify-center rounded-xl border border-dashed border-slate-800 text-sm text-slate-400">
-              <AlertTriangle className="mr-2 h-4 w-4" /> Chọn một hồ sơ Mentor để xem biểu đồ 4 pha.
+              <AlertTriangle className="mr-2 h-4 w-4" /> Chọn một hồ sơ để xem biểu đồ mức rủi ro theo thời gian.
             </div>
           )}
         </div>

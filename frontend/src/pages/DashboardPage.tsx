@@ -9,11 +9,11 @@ interface DashboardPageProps {
 
 const BENCHMARK_ROWS = [
   {
-    suite: "Long-Con 4 Pha vs Mentor thật (Hội thoại)",
-    samples: 30,
-    precision: "95.2%",
-    recall: "93.3%",
-    fpr: "3.3%",
+    suite: "Phân tích hội thoại lừa đảo vs tương tác thật",
+    samples: 105,
+    precision: "100.0%",
+    recall: "97.7%",
+    fpr: "0.0%",
   },
   {
     suite: "Static Scanner (Plugin/APK sạch vs mẫu độc hại)",
@@ -57,7 +57,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onModeChange }) =>
           </div>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs text-slate-400">Điểm gãy Pha 4 đã chặn</div>
+          <div className="text-xs text-slate-400">Cảnh báo nguy hiểm đã chặn</div>
           <div className="mt-1 text-2xl font-bold text-rose-400">
             {stats?.pivots_detected ?? 0}
           </div>

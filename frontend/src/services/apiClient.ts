@@ -74,7 +74,7 @@ export async function analyzeThreadApi(
       source_device: payload.source_device,
       event_type: "text" as const,
       created_at: now,
-      summary: `Pha ${data.current_phase}: ${data.verdict} (${data.risk_score}/100)`,
+      summary: `Mức rủi ro: ${data.risk_score}/100 (${data.verdict === "DANGER" ? "Nguy hiểm" : data.verdict === "WARNING" ? "Cảnh báo" : "An toàn"})`,
       result: data,
     };
     if (existing) {

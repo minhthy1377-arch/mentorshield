@@ -32,6 +32,60 @@ export interface HighlightItem {
   reason: string;
 }
 
+export interface ScamCategoryItem {
+  category: string;
+  label: string;
+  severity: string;
+  confidence: number;
+  reason: string;
+  evidence?: string;
+}
+
+export interface PsychologicalTacticItem {
+  tactic: string;
+  label: string;
+  evidence: string;
+  confidence: number;
+  reason: string;
+  turn_index?: number;
+}
+
+export interface BehavioralEvidenceItem {
+  category: string;
+  quote: string;
+  reason: string;
+  turn_index?: number;
+  timestamp?: string;
+}
+
+export interface BehaviorTimelineItem {
+  turn_index: number;
+  timestamp: string;
+  sender: string;
+  categories: string[];
+  tactics: string[];
+  excerpt: string;
+}
+
+export interface DualLLMProviderSummary {
+  model: string;
+  status: string;
+  latency_ms: number;
+  schema_valid: boolean;
+  verdict: ThreadVerdict | null;
+  risk_score: number | null;
+  confidence: number | null;
+  grounded_evidence_count: number;
+  dropped_ungrounded_count: number;
+}
+
+export interface DualLLMVerification {
+  agreement_status: string;
+  disagreement_note: string;
+  gemini: DualLLMProviderSummary;
+  groq: DualLLMProviderSummary;
+}
+
 export interface AnalyzeThreadResponse {
   thread_id: string;
   verdict: ThreadVerdict;
@@ -47,6 +101,18 @@ export interface AnalyzeThreadResponse {
   counter_questions: string[];
   buddy_alert_text: string;
   masked_messages?: string[];
+  // Behavioral Intelligence & Dual-LLM extensions (optional for full backward compatibility)
+  confidence?: number;
+  evidence_status?: "SUFFICIENT_EVIDENCE" | "NEED_MORE_CONTEXT" | "INSUFFICIENT_EVIDENCE";
+  scam_categories?: ScamCategoryItem[];
+  psychological_tactics?: PsychologicalTacticItem[];
+  behavioral_evidence?: BehavioralEvidenceItem[];
+  counter_evidence?: string[];
+  missing_information?: string[];
+  why_suspicious?: string;
+  safe_actions?: string[];
+  behavior_timeline?: BehaviorTimelineItem[];
+  dual_llm_verification?: DualLLMVerification;
   guardian_auto_status?: "sent" | "not_configured" | "threshold_not_met";
 }
 

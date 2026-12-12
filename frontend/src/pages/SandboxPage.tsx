@@ -69,7 +69,7 @@ export const SandboxPage: React.FC = () => {
             Demo Sandbox — Giả lập In-Chat Nudge
           </h1>
           <p className="text-xs text-slate-400 sm:text-sm">
-            Chứng minh Extension im lặng hoàn toàn ở Pha 1–2 và chỉ bật cảnh báo khi xuất hiện Điểm gãy Pha 3–4.
+            Chứng minh tiện ích im lặng hoàn toàn khi tương tác bình thường và chỉ bật cảnh báo khi xuất hiện dấu hiệu lừa đảo.
           </p>
         </div>
         <button
@@ -101,7 +101,7 @@ export const SandboxPage: React.FC = () => {
                   : "border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800"
               }`}
             >
-              {m.day} — Pha {m.phase}
+              {m.day}
             </button>
           );
         })}
@@ -128,7 +128,7 @@ export const SandboxPage: React.FC = () => {
               <>
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
                 <span className="text-emerald-300">
-                  Extension đang im lặng (Pha 1–2 an toàn)
+                  Tiện ích đang im lặng (Tương tác bình thường)
                 </span>
               </>
             )}
@@ -142,7 +142,7 @@ export const SandboxPage: React.FC = () => {
                 <span className="font-semibold text-slate-200">
                   {msg.day} • {msg.device}
                 </span>
-                <span>Pha {msg.phase}</span>
+                <span>{msg.phase >= 4 ? "Nguy hiểm" : msg.phase === 3 ? "Cảnh báo" : "An toàn"}</span>
               </div>
               <p className="text-xs leading-relaxed text-slate-100">{msg.text}</p>
               {msg.attachment && (
@@ -166,7 +166,7 @@ export const SandboxPage: React.FC = () => {
               <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-rose-400" />
               <div className="space-y-2 text-xs">
                 <div className="font-bold text-white">
-                  MentorShield Nudge: Phát hiện tín hiệu Pha {nudgeTrigger.msg.phase}
+                  MentorShield: Phát hiện dấu hiệu đáng ngờ
                 </div>
                 <p className="text-rose-200">
                   Cụm từ kích hoạt: <span className="font-semibold">"{nudgeTrigger.phrase}"</span>.

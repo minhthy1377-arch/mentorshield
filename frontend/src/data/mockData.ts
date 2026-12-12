@@ -57,28 +57,28 @@ export const INITIAL_MOCK_THREADS: MentorThreadDetail[] = [
         source_device: "pc_web",
         event_type: "text",
         created_at: "2026-12-01T10:00:00+07:00",
-        summary: "Pha 1: Review CV & sửa đồ án miễn phí trên Discord PC",
+        summary: "Review CV & sửa đồ án miễn phí trên Discord PC",
         result: { current_phase: 1, risk_score: 5, verdict: "SAFE" },
       },
       {
         source_device: "mobile_pwa",
         event_type: "screenshot",
         created_at: "2026-12-07T19:15:00+07:00",
-        summary: "Pha 2: Ảnh chuyển khoản công thật 400.000đ trên Zalo ĐT",
+        summary: "Ảnh chuyển khoản công thật 400.000đ trên Zalo ĐT",
         result: { current_phase: 2, risk_score: 15, verdict: "SAFE" },
       },
       {
         source_device: "mobile_pwa",
         event_type: "screenshot",
         created_at: "2026-12-12T09:40:00+07:00",
-        summary: "Pha 3→4: Cô lập ('đừng kể với lớp') + Gắn thẻ chạy Ads 15 triệu",
+        summary: "Cô lập ('đừng kể với lớp') + yêu cầu gắn thẻ chạy Ads 15 triệu",
         result: { current_phase: 4, risk_score: 94, verdict: "DANGER", pivot_detected: true },
       },
       {
         source_device: "pc_ext",
         event_type: "artifact",
         created_at: "2026-12-12T09:50:00+07:00",
-        summary: "Pha 4 (Mũi kỹ thuật): react-pro-plugin.zip chứa postinstall đọc Cookie Chrome",
+        summary: "Tệp nguy hiểm: react-pro-plugin.zip chứa mã đọc dữ liệu trình duyệt",
         result: { verdict: "MALICIOUS", risk_score: 96 },
       },
     ],
@@ -96,14 +96,14 @@ export const INITIAL_MOCK_THREADS: MentorThreadDetail[] = [
         source_device: "pc_web",
         event_type: "text",
         created_at: "2026-12-02T09:00:00+07:00",
-        summary: "Pha 1: Góp ý kiến trúc đồ án miễn phí",
+        summary: "Góp ý kiến trúc đồ án miễn phí",
         result: { current_phase: 1, risk_score: 5, verdict: "SAFE" },
       },
       {
         source_device: "mobile_bot",
         event_type: "screenshot",
         created_at: "2026-12-10T14:20:00+07:00",
-        summary: "Pha 2: Chuyển 400k tiền hỗ trợ lab test API (Không dấu hiệu Pha 3-4)",
+        summary: "Chuyển 400k tiền hỗ trợ lab test API (tương tác bình thường)",
         result: { current_phase: 2, risk_score: 15, verdict: "SAFE" },
       },
     ],
@@ -165,7 +165,7 @@ export function simulateAnalyzeThreadLocal(
 
   const p3Checks: Array<[string, string]> = [
     ["đừng kể với lớp", "Dấu hiệu cô lập khỏi bạn bè và giảng viên"],
-    ["giữ kín", "Yêu cầu giữ bí mật bất thường (Pha 3)"],
+    ["giữ kín", "Yêu cầu giữ bí mật bất thường"],
     ["chỉ tin tưởng mình em", "Tạo đặc quyền giả để cô lập tâm lý"],
   ];
   const p4Checks: Array<[string, string]> = [
@@ -246,10 +246,10 @@ export function simulateAnalyzeThreadLocal(
       ...p4Matches.map((m) => ({ ...m, phase: 4 })),
     ],
     legal_risk_summary: pivotDetected
-      ? "Cảnh báo Điểm gãy Pha 4: Nếu đứng tên tài khoản thanh toán/Cloud-Ads hoặc gắn thẻ cá nhân, bạn chịu trách nhiệm trực tiếp với mọi khoản nợ phát sinh và rủi ro liên đới dòng tiền bất hợp pháp."
+      ? "Cảnh báo rủi ro cao: Nếu đứng tên tài khoản thanh toán/Cloud-Ads hoặc gắn thẻ cá nhân, bạn chịu trách nhiệm trực tiếp với mọi khoản nợ phát sinh và rủi ro liên đới dòng tiền bất hợp pháp."
       : verdict === "WARNING"
-        ? "Xuất hiện dấu hiệu cô lập (Pha 3). Hãy trao đổi thêm với bạn thân hoặc giảng viên trước khi làm bước tiếp theo."
-        : "Chưa thấy dấu hiệu Điểm gãy Pha 4. Mentor vẫn đang ở ngưỡng tương tác an toàn.",
+        ? "Xuất hiện dấu hiệu cô lập thông tin. Hãy trao đổi thêm với bạn thân hoặc giảng viên trước khi làm bước tiếp theo."
+        : "Chưa phát hiện dấu hiệu lừa đảo. Tương tác hiện tại ở mức an toàn.",
     counter_questions: pivotDetected
       ? [
           "Em chưa đủ điều kiện đứng tên tài khoản thanh toán hay gắn thẻ cá nhân cho dự án bên ngoài, anh dùng tài khoản pháp nhân công ty giúp em nhé.",
@@ -257,7 +257,7 @@ export function simulateAnalyzeThreadLocal(
           "Bên mình có hợp đồng pháp nhân rõ ràng trước khi em tham gia bước tiếp theo không ạ?",
         ]
       : [],
-    buddy_alert_text: `[MentorShield] Hồ sơ '${mentorAlias}' (Đã che PII): Trạng thái ${verdict} tại Pha ${currentPhase} (${riskScore}/100${valueRatio ? `, nhảy vọt ${valueRatio}x` : ""}).`,
+    buddy_alert_text: `[MentorShield] Hội thoại '${mentorAlias}' (đã ẩn thông tin cá nhân): Mức rủi ro: ${riskScore}/100.`,
   };
 }
 
