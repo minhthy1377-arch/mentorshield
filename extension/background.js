@@ -16,7 +16,7 @@ chrome.runtime.onInstalled.addListener(() => {
       contexts: ["link"],
     });
   });
-  console.log("MentorShield In-Chat Guard v1.1 installed.");
+  console.log("MentorShield In-Chat Guard v1.2 installed.");
 });
 
 function detectPlatform(url) {
@@ -29,18 +29,35 @@ function detectPlatform(url) {
   return "web_chat";
 }
 
+const MAX_EXTRACTED_LINES = 200;
+const MAX_BACKEND_MESSAGES = 80; // Safely within Backend API Contract (max_length=100)
+
 function splitLinesToMessages(rawText) {
   const lines = String(rawText || "")
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l.length > 0);
+    .filter((l) => l.length > 0)
+    .slice(-MAX_EXTRACTED_LINES);
   if (lines.length === 0) return [];
-  return lines.slice(0, 80).map((text, idx) => ({
-    timestamp: `Mốc ${idx + 1}`,
-    sender: "mentor",
-    text: text.slice(0, 4000),
-    amount_vnd: 0,
-  }));
+  if (lines.length <= MAX_BACKEND_MESSAGES) {
+    return lines.map((text, idx) => ({
+      timestamp: `Mốc ${idx + 1}`,
+      sender: "mentor",
+      text: text.slice(0, 4000),
+      amount_vnd: 0,
+    }));
+  }
+  const chunkSize = Math.ceil(lines.length / MAX_BACKEND_MESSAGES);
+  const grouped = [];
+  for (let i = 0; i < lines.length; i += chunkSize) {
+    grouped.push({
+      timestamp: `Mốc ${grouped.length + 1}`,
+      sender: "mentor",
+      text: lines.slice(i, i + chunkSize).join("\n").slice(0, 4000),
+      amount_vnd: 0,
+    });
+  }
+  return grouped;
 }
 
 async function callAnalyzeThread(text, pageUrl, mentorAlias) {

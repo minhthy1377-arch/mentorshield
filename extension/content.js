@@ -1,20 +1,24 @@
 // MentorShield MV3 In-Chat Guard:
-// 1. 1-Click "Quét hội thoại này" floating dock button (reads full visible chat OR Zalo multi-selected bubbles!)
-// 2. Highlight-to-Scan floating pill + Right-click Context Menu
-// 3. OAuth Over-Privileged Scope Guard + Executable Download Warning
+// 1. 1-Click "Quét hội thoại này" floating dock button (only shown when a valid chat/email thread is open;
+//    reads up to 200 currently loaded visible lines in DOM without needing text selection)
+// 2. Zalo Web Multi-Select Pill ("Soi X tin đã chọn") — strictly scans ONLY tick-selected bubbles
+// 3. Highlight-to-Scan floating pill + Right-click Context Menu — strictly scans ONLY highlighted text
+// 4. OAuth Over-Privileged Scope Guard + Executable Download Warning
 //
 // SECURITY INVARIANT: Pure DOM createElement + textContent ONLY (NEVER innerHTML/eval -> XSS-safe).
-// PRIVACY INVARIANT: Chat text is sent to Backend ONLY when the user explicitly clicks a Scan button.
+// PRIVACY INVARIANT: Chat text is read & sent to Backend ONLY when the user explicitly clicks a Scan button.
 
 (function () {
   // Only mount primary floating UI in top frame (avoid duplicate buttons inside hidden iframes)
   const IS_TOP_FRAME = window === window.top;
 
   const APP_BASE = "http://localhost:5173";
+  const FULL_SCAN_DOCK_ID = "mentorshield-full-scan-dock";
   const ZALO_BAR_PILL_ID = "mentorshield-zalo-select-pill";
   const PILL_ID = "mentorshield-selection-pill";
   const CARD_ID = "mentorshield-result-card";
   const NUDGE_ID = "mentorshield-nudge";
+  const MAX_DOM_LINES = 200;
 
   const PHASE4_REGEX =
     /(đứng tên tài khoản|đứng tên|gắn thẻ|chạy ads|chạy cloud|nhận quỹ hộ|chuyển khoản hộ|2 mặt cccd|quay video khuôn mặt|mã otp kích hoạt|cài plugin nội bộ|plugin nội bộ|tắt windows defender|tool crack|chuyển gấp|viện phí|bị tai nạn|stk cũ|bị khóa rồi|chuyển qua stk|\.apk\b|\.exe\b)/i;
@@ -25,7 +29,19 @@
   const RISKY_FILE_LINK_REGEX = /\.(exe|apk|scr|bat|ps1|lnk)(\?|$)/i;
 
   const NOISE_LINE_RE =
-    /^(\d{1,2}:\d{2}(\s*(AM|PM))?|hôm nay|hôm qua|đã nhận|đã xem|đang đồng bộ|trích dẫn|trả lời|chuyển tiếp|sao chép|chia sẻ|thu hồi|xóa|hủy|\d+\s*đã chọn|gửi|like|thích|sent|seen|delivered)$/i;
+    /^(\d{1,2}:\d{2}(\s*(AM|PM))?|hôm nay|hôm qua|đã nhận|đã xem|đã gửi|đã đọc|đang đồng bộ|đang nhập\.{0,3}|trích dẫn|trả lời|trả lời tất cả|chuyển tiếp|sao chép|chia sẻ|thu hồi|xóa|hủy|\d+\s*đã chọn|gửi|like|thích|sent|seen|delivered|reply|forward|typing\.{0,3})$/i;
+
+  const NON_CHAT_DIALOG_LABEL_RE =
+    /(tạo bài viết|create post|thông báo|notifications|bình luận|comments|ảnh|photo|video|tìm kiếm|search|menu|tài khoản|account)/i;
+
+  const SUPPORTED_CONVERSATION_HOSTS = [
+    "zalo.me",
+    "messenger.com",
+    "facebook.com",
+    "discord.com",
+    "web.telegram.org",
+    "mail.google.com",
+  ];
 
   let currentAlertKey = "";
   let lastSelectedText = "";
@@ -34,6 +50,7 @@
     let cur = node instanceof Element ? node : node?.parentElement;
     while (cur) {
       if (
+        cur.id === FULL_SCAN_DOCK_ID ||
         cur.id === ZALO_BAR_PILL_ID ||
         cur.id === PILL_ID ||
         cur.id === CARD_ID ||
@@ -65,10 +82,24 @@
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return false;
     const style = window.getComputedStyle(el);
-    return style.visibility !== "hidden" && style.display !== "none";
+    return style.visibility !== "hidden" && style.display !== "none" && style.opacity !== "0";
   }
 
-  function cleanMessageLines(rawLines) {
+  function hasVisibleElement(root, selector, minWidth = 1, minHeight = 1) {
+    if (!root) return false;
+    const nodes = root.querySelectorAll(selector);
+    for (const el of nodes) {
+      if (isInsideMentorShieldUi(el)) continue;
+      if (!isVisibleElement(el)) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width >= minWidth && rect.height >= minHeight) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function cleanMessageLines(rawLines, maxLines = MAX_DOM_LINES) {
     const out = [];
     for (const raw of rawLines) {
       const parts = String(raw || "")
@@ -83,12 +114,226 @@
         out.push(line);
       }
     }
-    return out.slice(-45);
+    return out.slice(-maxLines);
   }
 
-  function detectChatPartnerName() {
+  // ------------------------------------------------------------------
+  // Active Conversation Pane Detection (Read-Only Structural Check)
+  // NEVER extracts or transmits message text; used to keep the floating
+  // dock hidden on Facebook News Feed, Gmail Inbox, login screens, etc.
+  // ------------------------------------------------------------------
+  function getZaloMessageContainer() {
+    const selectors = [
+      "#messageViewScroll",
+      "#messageViewContainer",
+      ".message-view__scroll",
+      '[data-id="div_Main_MsgView"]',
+    ];
+    for (const sel of selectors) {
+      const el = document.querySelector(sel);
+      if (el && isVisibleElement(el)) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width >= 200 && rect.height >= 160) {
+          return el;
+        }
+      }
+    }
+    return null;
+  }
+
+  function findActiveFacebookChatDialog() {
+    const popupSelector =
+      '[role="dialog"], [data-pagelet*="MWChat"], [aria-label^="Đoạn chat"], [aria-label^="Chat with"]';
+    const activeDialog =
+      document.activeElement instanceof Element
+        ? document.activeElement.closest(popupSelector)
+        : null;
+    const allDialogs = Array.from(document.querySelectorAll(popupSelector)).reverse();
+    const candidates = activeDialog
+      ? [activeDialog, ...allDialogs.filter((d) => d !== activeDialog)]
+      : allDialogs;
+
+    for (const dialog of candidates) {
+      if (isInsideMentorShieldUi(dialog)) continue;
+      if (!isVisibleElement(dialog)) continue;
+      const rect = dialog.getBoundingClientRect();
+      if (rect.width < 240 || rect.height < 260) continue;
+
+      const ariaLabel = (dialog.getAttribute("aria-label") || "").trim();
+      if (ariaLabel && NON_CHAT_DIALOG_LABEL_RE.test(ariaLabel)) continue;
+      if (dialog.querySelector('[role="feed"]')) continue;
+
+      const msgContainer =
+        dialog.querySelector('[data-scope="messages_table"]') ||
+        dialog.querySelector('[role="grid"]') ||
+        dialog.querySelector('[role="log"]');
+      if (!msgContainer || !isVisibleElement(msgContainer)) continue;
+
+      const hasComposer = hasVisibleElement(
+        dialog,
+        '[role="textbox"][contenteditable="true"], [contenteditable="true"][aria-label]',
+        60,
+        16
+      );
+      const hasMessagesTable = Boolean(dialog.querySelector('[data-scope="messages_table"]'));
+      const hasMessageRows = hasVisibleElement(
+        msgContainer,
+        '[role="row"] [dir="auto"], [data-scope="messages_table"] [dir="auto"]',
+        10,
+        10
+      );
+
+      if (hasComposer || (hasMessagesTable && hasMessageRows)) {
+        return {
+          platform: "messenger",
+          root: msgContainer,
+          partnerRoot: dialog,
+          isPopupDialog: true,
+        };
+      }
+    }
+    return null;
+  }
+
+  function getActiveConversationContext() {
     const host = window.location.hostname.toLowerCase();
+    const pathname = window.location.pathname.toLowerCase();
+
+    // 1. Zalo Web: active message scroll pane + composer/header/messages
+    if (host.includes("zalo.me")) {
+      const container = getZaloMessageContainer();
+      if (!container) return null;
+      const hasChatUi =
+        hasVisibleElement(
+          document,
+          '#richInput, #input_line_0, [data-id="txt_ChatInput"], #chatInput [contenteditable="true"], .chat-input [contenteditable="true"]',
+          60,
+          16
+        ) ||
+        hasVisibleElement(
+          document,
+          '#header .header-title, [data-id="lbl_ChatHeader_Title"], .header-title',
+          20,
+          12
+        ) ||
+        hasVisibleElement(
+          container,
+          '.card--text, [data-component="message-text-content"], .text-is-message, .bb-msg-content-text, .chat-item, .message-item',
+          20,
+          12
+        );
+      return hasChatUi ? { platform: "zalo", root: container, partnerRoot: document } : null;
+    }
+
+    // 2. Messenger & Facebook Web:
+    //    - On Facebook News Feed / Profile / Groups / Watch / Marketplace: ONLY valid if an actual chat popup dialog is open!
+    //    - On /messages (Facebook) or messenger.com: valid if full-page thread pane is open in [role="main"]!
+    if (host.includes("messenger.com") || host.includes("facebook.com")) {
+      const popupCtx = findActiveFacebookChatDialog();
+      if (popupCtx) return popupCtx;
+
+      const isFullPageChatRoute =
+        host.includes("messenger.com") || pathname.startsWith("/messages");
+      if (!isFullPageChatRoute) {
+        // Strictly hidden on Facebook News Feed and non-messaging routes
+        return null;
+      }
+
+      const main = document.querySelector('[role="main"]');
+      if (!main || !isVisibleElement(main)) return null;
+      if (main.querySelector('[role="feed"]')) return null;
+
+      const msgContainer =
+        main.querySelector('[data-scope="messages_table"]') ||
+        main.querySelector('[role="grid"]') ||
+        main.querySelector('[role="log"]');
+      if (!msgContainer || !isVisibleElement(msgContainer)) return null;
+
+      const hasComposer = hasVisibleElement(
+        main,
+        '[role="textbox"][contenteditable="true"]',
+        60,
+        16
+      );
+      const hasMessageRows = hasVisibleElement(
+        msgContainer,
+        '[role="row"] [dir="auto"], [data-scope="messages_table"] [dir="auto"]',
+        10,
+        10
+      );
+      if (hasComposer || hasMessageRows) {
+        return { platform: "messenger", root: msgContainer, partnerRoot: main };
+      }
+      return null;
+    }
+
+    // 3. Discord Web: active DM or server channel (/channels/@me/<id> or /channels/<guild>/<channel>)
+    if (host.includes("discord.com")) {
+      if (!/^\/channels\/(@me|\d+)\/\d+/.test(pathname)) return null;
+      const msgList =
+        document.querySelector('[data-list-id="chat-messages"]') ||
+        document.querySelector('main [role="log"]') ||
+        document.querySelector('ol[class*="scrollerInner"]');
+      if (msgList && isVisibleElement(msgList)) {
+        return { platform: "discord", root: msgList, partnerRoot: document };
+      }
+      return null;
+    }
+
+    // 4. Telegram Web (Web A & Web K): active opened chat pane
+    if (host.includes("web.telegram.org")) {
+      const container =
+        document.querySelector(".MessageList") ||
+        document.querySelector("#MiddleColumn .messages-container") ||
+        document.querySelector(".bubbles-inner") ||
+        document.querySelector("#column-center .chat.active");
+      if (!container || !isVisibleElement(container)) return null;
+      const rect = container.getBoundingClientRect();
+      if (rect.width < 200 || rect.height < 160) return null;
+      const hasChatUi =
+        hasVisibleElement(
+          container,
+          ".message .text-content, .Message .text-content, .translatable-message, .message-content",
+          10,
+          10
+        ) ||
+        hasVisibleElement(
+          document,
+          '.input-message-input, #editable-message-text, [contenteditable="true"]',
+          60,
+          16
+        );
+      return hasChatUi ? { platform: "telegram", root: container, partnerRoot: document } : null;
+    }
+
+    // 5. Gmail: ONLY when an email thread is actually opened (strictly hidden on Inbox/Sent/Drafts list!)
+    if (host.includes("mail.google.com")) {
+      const main = document.querySelector('[role="main"]') || document.body;
+      const openBodies = main.querySelectorAll(".a3s.aiL, .a3s");
+      for (const bodyEl of openBodies) {
+        if (isInsideMentorShieldUi(bodyEl)) continue;
+        if (!isVisibleElement(bodyEl)) continue;
+        const rect = bodyEl.getBoundingClientRect();
+        const txt = (bodyEl.textContent || "").trim();
+        if (rect.width >= 150 && rect.height >= 16 && txt.length >= 2) {
+          return { platform: "gmail", root: main, partnerRoot: main };
+        }
+      }
+      return null;
+    }
+
+    return null;
+  }
+
+  function hasActiveConversationPane() {
+    return getActiveConversationContext() !== null;
+  }
+
+  function detectChatPartnerName(ctx = null) {
+    const host = window.location.hostname.toLowerCase();
+    const scope = ctx?.partnerRoot || document;
     const selectors = [];
+
     if (host.includes("zalo.me")) {
       selectors.push(
         "#header .header-title",
@@ -97,14 +342,21 @@
         "header .truncate"
       );
     } else if (host.includes("messenger.com") || host.includes("facebook.com")) {
-      selectors.push('[role="main"] h1', '[role="main"] h2', '[role="main"] a[role="link"] span');
+      if (ctx?.isPopupDialog) {
+        selectors.push("h2", "h3", 'a[role="link"] span');
+      } else {
+        selectors.push('[role="main"] h1', '[role="main"] h2', '[role="main"] a[role="link"] span');
+      }
     } else if (host.includes("telegram.org")) {
       selectors.push(".ChatInfo .fullName", ".chat-info .peer-title", ".top .user-title");
     } else if (host.includes("discord.com")) {
       selectors.push("main h1", '[class*="title_"] h1');
+    } else if (host.includes("mail.google.com")) {
+      selectors.push("h2.hP", "span.gD");
     }
+
     for (const sel of selectors) {
-      const el = document.querySelector(sel);
+      const el = scope.querySelector(sel);
       if (el && isVisibleElement(el)) {
         const name = (el.textContent || "").trim();
         if (name && name.length >= 2 && name.length <= 80) return name;
@@ -113,108 +365,120 @@
     return (document.title || "Web Chat").slice(0, 80);
   }
 
+  function collectTextFromNodes(nodeList, collected, containerMinLeft = 0) {
+    const seen = new Set();
+    nodeList.forEach((el) => {
+      if (!el || seen.has(el)) return;
+      seen.add(el);
+      if (isInsideMentorShieldUi(el)) return;
+      if (!isVisibleElement(el)) return;
+      if (el.closest("input, textarea, [contenteditable='true'], nav, aside")) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.left < containerMinLeft) return;
+      const txt = (el.innerText || el.textContent || "").trim();
+      if (txt && txt.length >= 2) {
+        collected.push(txt);
+      }
+    });
+  }
+
   /**
-   * Smart full-conversation extractor across Zalo Web, Messenger, Facebook, Discord, Telegram Web & Gmail.
-   * On Zalo Web, also detects multi-selected message bubbles ("4 Đã chọn") automatically!
+   * Mode 2 Extractor (Zalo Multi-Select ONLY):
+   * Reads ONLY tick-selected message bubbles. NEVER falls back to scanning the full conversation.
    */
-  function extractConversationFromDom() {
+  function extractSelectedMessagesFromDom() {
     const host = window.location.hostname.toLowerCase();
+    if (!host.includes("zalo.me")) return [];
+
+    const msgContainer = getZaloMessageContainer();
+    if (!msgContainer) return [];
+
+    const collected = [];
+    const matchedNodes = new Set();
+
+    // Strategy 1: Explicitly marked selected bubble/item elements inside Zalo message view
+    const directSelected = msgContainer.querySelectorAll(
+      ".chat-item.selected, .message-item.selected, .card.selected, .msg-selected, " +
+        "[class*='msg-item'][class*='selected'], [class*='message-item'][class*='selected'], " +
+        "[class*='chat-item'][class*='selected'], [class*='selected'] .card--text, " +
+        "[class*='selected'] .text-is-message, [aria-selected='true']"
+    );
+    directSelected.forEach((el) => {
+      if (el !== msgContainer) matchedNodes.add(el);
+    });
+
+    // Strategy 2: Checked selection checkboxes inside Zalo message rows -> map to single row text
+    if (matchedNodes.size === 0) {
+      const checkedControls = msgContainer.querySelectorAll(
+        'input[type="checkbox"]:checked, [aria-checked="true"], [data-checked="true"], ' +
+          '[class*="checkbox"][class*="checked"], [class*="check-box"][class*="active"]'
+      );
+      checkedControls.forEach((ctrl) => {
+        const row = ctrl.closest(
+          '.chat-item, .message-item, [class*="msg-item"], [class*="message-item"], [data-id^="div_msg"], [data-id*="msg"]'
+        );
+        if (!row || row === msgContainer) return;
+        const textNode =
+          row.querySelector(
+            ".card--text .text, .card--text, [data-component='message-text-content'], .text-is-message, .bb-msg-content-text, .card .text"
+          ) || row;
+        matchedNodes.add(textNode);
+      });
+    }
+
+    if (matchedNodes.size === 0) {
+      return [];
+    }
+
+    collectTextFromNodes(Array.from(matchedNodes), collected, 60);
+    return cleanMessageLines(collected, MAX_DOM_LINES);
+  }
+
+  /**
+   * Mode 3 Extractor (Full Visible Conversation ONLY):
+   * Reads up to 200 currently loaded visible lines inside the active conversation pane.
+   * NEVER scrapes Facebook News Feed, Gmail Inbox, or non-chat pages.
+   */
+  function extractVisibleConversationFromDom(activeCtx = null) {
+    const ctx = activeCtx || getActiveConversationContext();
+    if (!ctx || !ctx.root) return [];
+
     const collected = [];
 
-    const collectFromNodes = (nodeList, containerMinLeft = 0) => {
-      nodeList.forEach((el) => {
-        if (isInsideMentorShieldUi(el)) return;
-        if (!isVisibleElement(el)) return;
-        if (el.closest("input, textarea, [contenteditable='true'], nav, aside")) return;
-        const rect = el.getBoundingClientRect();
-        if (rect.left < containerMinLeft) return;
-        const txt = (el.innerText || el.textContent || "").trim();
-        if (txt && txt.length >= 2) {
-          collected.push(txt);
-        }
-      });
-    };
-
-    // 1. Zalo Web (supports BOTH multi-selected blue bubbles AND full visible conversation)
-    if (host.includes("zalo.me")) {
-      const msgContainer =
-        document.querySelector("#messageViewScroll") ||
-        document.querySelector("#messageViewContainer") ||
-        document.querySelector(".message-view__scroll") ||
-        document.querySelector('[data-id="div_Main_MsgView"]') ||
-        document.body;
-
-      // Priority A: If user multi-selected bubbles on Zalo ("X Đã chọn")
-      const selectedBubbles = msgContainer.querySelectorAll(
-        ".chat-item.selected, .message-item.selected, .card.selected, [class*='selected'] .text, [class*='selected'] .card--text, [aria-selected='true']"
+    if (ctx.platform === "zalo") {
+      const zaloMsgNodes = ctx.root.querySelectorAll(
+        ".card--text .text, .card--text, [data-component='message-text-content'], .text-is-message, .bb-msg-content-text, .card .text"
       );
-      if (selectedBubbles.length > 0) {
-        collectFromNodes(selectedBubbles, 60);
+      if (zaloMsgNodes.length > 0) {
+        collectTextFromNodes(zaloMsgNodes, collected, 60);
+      } else if (ctx.root !== document.body) {
+        const raw = (ctx.root.innerText || ctx.root.textContent || "").trim();
+        if (raw) collected.push(raw);
       }
-
-      // Priority B: Full visible conversation messages inside Zalo chat pane
-      if (collected.length === 0) {
-        const zaloMsgNodes = msgContainer.querySelectorAll(
-          ".card--text .text, .card--text, [data-component='message-text-content'], .text-is-message, .bb-msg-content-text, .card .text"
-        );
-        if (zaloMsgNodes.length > 0) {
-          collectFromNodes(zaloMsgNodes, 60);
-        } else if (msgContainer && msgContainer !== document.body) {
-          collected.push(msgContainer.innerText || "");
-        }
+    } else if (ctx.platform === "messenger") {
+      const nodes = ctx.root.querySelectorAll(
+        '[data-scope="messages_table"] [dir="auto"], [role="row"] [dir="auto"], [role="gridcell"] [dir="auto"]'
+      );
+      if (nodes.length > 0) {
+        collectTextFromNodes(nodes, collected, 0);
+      } else {
+        collectTextFromNodes(ctx.root.querySelectorAll('[dir="auto"]'), collected, 0);
       }
-    }
-    // 2. Messenger & Facebook Web
-    else if (host.includes("messenger.com") || host.includes("facebook.com")) {
-      const roots = [
-        ...document.querySelectorAll('[role="dialog"] [role="grid"], [role="main"] [role="grid"], [role="main"]'),
-      ];
-      for (const root of roots) {
-        const nodes = root.querySelectorAll('[role="row"] [dir="auto"], [data-scope="messages_table"] [dir="auto"]');
-        if (nodes.length > 0) {
-          collectFromNodes(nodes, 0);
-          break;
-        }
-      }
-      if (collected.length === 0) {
-        const main = document.querySelector('[role="main"]');
-        if (main) collectFromNodes(main.querySelectorAll('[dir="auto"]'), 160);
-      }
-    }
-    // 3. Discord Web
-    else if (host.includes("discord.com")) {
-      collectFromNodes(document.querySelectorAll('[id^="message-content-"]'), 120);
-    }
-    // 4. Telegram Web (K & A versions)
-    else if (host.includes("telegram.org")) {
-      collectFromNodes(
-        document.querySelectorAll(".message .text-content, .Message .text-content, .translatable-message"),
+    } else if (ctx.platform === "discord") {
+      collectTextFromNodes(ctx.root.querySelectorAll('[id^="message-content-"]'), collected, 120);
+    } else if (ctx.platform === "telegram") {
+      collectTextFromNodes(
+        ctx.root.querySelectorAll(
+          ".message .text-content, .Message .text-content, .translatable-message, .message-content"
+        ),
+        collected,
         120
       );
-    }
-    // 5. Gmail
-    else if (host.includes("mail.google.com")) {
-      collectFromNodes(document.querySelectorAll(".a3s.aiL, .a3s"), 120);
+    } else if (ctx.platform === "gmail") {
+      collectTextFromNodes(ctx.root.querySelectorAll(".a3s.aiL, .a3s"), collected, 120);
     }
 
-    // Universal fallback: read visible text blocks in the main/right chat area (excluding narrow left sidebar)
-    if (collected.length === 0) {
-      const blocks = document.querySelectorAll("div, p, span");
-      blocks.forEach((el) => {
-        if (el.children.length > 2) return;
-        if (isInsideMentorShieldUi(el)) return;
-        if (!isVisibleElement(el)) return;
-        if (el.closest("input, textarea, [contenteditable='true'], nav, aside, header, button")) return;
-        const rect = el.getBoundingClientRect();
-        if (rect.left < 70 || rect.top < 70 || rect.bottom > window.innerHeight - 60) return;
-        const txt = (el.textContent || "").trim();
-        if (txt.length >= 4 && txt.length <= 1500) {
-          collected.push(txt);
-        }
-      });
-    }
-
-    return cleanMessageLines(collected);
+    return cleanMessageLines(collected, MAX_DOM_LINES);
   }
 
   function localFallbackAnalyze(text) {
@@ -224,41 +488,34 @@
     if (p3) {
       highlights.push({
         phrase: p3[0],
-        phase: 3,
         reason: "Dấu hiệu cô lập khỏi bạn bè / giảng viên",
       });
     }
     if (p4) {
       highlights.push({
         phrase: p4[0],
-        phase: 4,
         reason: "Dấu hiệu lừa đảo tài chính / yêu cầu rủi ro cao",
       });
     }
     if (p4) {
       return {
         verdict: "DANGER",
-        current_phase: 4,
         risk_score: p3 ? 92 : 85,
-        value_ratio: 0,
-        engine_mode: "EXTENSION_LOCAL_FALLBACK",
         highlights,
         legal_risk_summary:
-          "Cảnh báo cục bộ (Backend đang tắt): Phát hiện yêu cầu rủi ro cao (chuyển tiền gấp/mượn tiền STK lạ/đứng tên/cài file lạ). Hãy gọi xác minh trực tiếp!",
+          "Cảnh báo cục bộ (máy chủ phân tích đang tắt): Phát hiện yêu cầu rủi ro cao (chuyển tiền gấp/mượn tiền STK lạ/đứng tên/cài file lạ). Hãy gọi xác minh trực tiếp!",
         counter_questions: [
           "Cho mình gọi video trực tiếp 10 giây để xác nhận đúng là bạn trước khi chuyển tiền nhé.",
           "Mình không chuyển khoản vào số tài khoản lạ hoặc đứng tên tài khoản khi chưa kiểm chứng trực tiếp.",
         ],
-        buddy_alert_text: "[MentorShield Local] Phát hiện dấu hiệu lừa đảo nguy hiểm trong hội thoại vừa quét.",
+        buddy_alert_text:
+          "[MentorShield] Phát hiện dấu hiệu lừa đảo nguy hiểm trong hội thoại vừa quét.",
       };
     }
     if (p3) {
       return {
         verdict: "WARNING",
-        current_phase: 3,
         risk_score: 52,
-        value_ratio: 0,
-        engine_mode: "EXTENSION_LOCAL_FALLBACK",
         highlights,
         legal_risk_summary:
           "Xuất hiện dấu hiệu cô lập thông tin. Hãy hỏi thêm bạn bè hoặc giảng viên trước khi làm bước tiếp theo.",
@@ -270,10 +527,7 @@
     }
     return {
       verdict: "SAFE",
-      current_phase: 1,
       risk_score: 5,
-      value_ratio: 0,
-      engine_mode: "EXTENSION_LOCAL_FALLBACK",
       highlights: [],
       legal_risk_summary:
         "Chưa phát hiện dấu hiệu lừa đảo hay yêu cầu rủi ro tài chính/kỹ thuật bất thường.",
@@ -313,9 +567,28 @@
     document.body.appendChild(card);
   }
 
-  function renderThreadResultCard(data, sourceText, scannedLinesCount) {
+  function formatScopePillLabel(scannedLinesCount, scanMode) {
+    if (scanMode === "full_visible") {
+      if (scannedLinesCount >= MAX_DOM_LINES) {
+        return `Đã đọc ${MAX_DOM_LINES} dòng đang hiển thị (tối đa)`;
+      }
+      return `Đã đọc ${scannedLinesCount} dòng đang hiển thị`;
+    }
+    if (scanMode === "selected_messages") {
+      return `Đã đọc ${scannedLinesCount} dòng đã chọn`;
+    }
+    if (scannedLinesCount > 1) {
+      return `Đã đọc ${scannedLinesCount} dòng bôi đen`;
+    }
+    return "Đoạn bôi đen";
+  }
+
+  function renderThreadResultCard(data, sourceText, scannedLinesCount, scanOptions = {}) {
     removeElementById(CARD_ID);
     const verdict = data.verdict || "SAFE";
+    const scanMode = scanOptions.mode || "selection";
+    const activeCtx = scanOptions.context || null;
+
     const borderColor =
       verdict === "DANGER" ? "#f43f5e" : verdict === "WARNING" ? "#f59e0b" : "#10b981";
     const badgeBg =
@@ -350,7 +623,8 @@
     card.appendChild(header);
 
     const meta = document.createElement("div");
-    meta.style.cssText = "margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;font-size:11px;color:#cbd5e1;";
+    meta.style.cssText =
+      "margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;font-size:11px;color:#cbd5e1;";
 
     const scorePill = document.createElement("span");
     scorePill.style.cssText = "background:#1e293b;padding:2px 8px;border-radius:6px;font-weight:700;";
@@ -365,16 +639,17 @@
       meta.appendChild(evPill);
     }
 
-    if (scannedLinesCount && scannedLinesCount > 1) {
+    if (scannedLinesCount && scannedLinesCount >= 1) {
       const cntPill = document.createElement("span");
       cntPill.style.cssText = "background:#1e293b;color:#7dd3fc;padding:2px 8px;border-radius:6px;";
-      cntPill.textContent = `Đã đọc ${scannedLinesCount} dòng chat`;
+      cntPill.textContent = formatScopePillLabel(scannedLinesCount, scanMode);
       meta.appendChild(cntPill);
     }
 
     if (data.prompt_injection_detected) {
       const piPill = document.createElement("span");
-      piPill.style.cssText = "background:#7c2d12;color:#fed7aa;padding:2px 8px;border-radius:6px;font-weight:700;";
+      piPill.style.cssText =
+        "background:#7c2d12;color:#fed7aa;padding:2px 8px;border-radius:6px;font-weight:700;";
       piPill.textContent = "Đã chặn nội dung đánh lừa hệ thống";
       meta.appendChild(piPill);
     }
@@ -405,7 +680,7 @@
         tacEl.style.cssText = "font-size:11px;color:#fcd34d;margin-top:3px;";
         tacEl.textContent = `🧠 Tâm lý: ${tactics
           .slice(0, 3)
-          .map((t) => `${t.label || t.tactic} (${Math.round((t.confidence || 0.6) * 100)}%)`)
+          .map((t) => t.label || t.tactic)
           .join(" • ")}`;
         behBox.appendChild(tacEl);
       }
@@ -415,7 +690,8 @@
     const highlights = Array.isArray(data.highlights) ? data.highlights : [];
     if (highlights.length > 0) {
       const hlBox = document.createElement("div");
-      hlBox.style.cssText = "margin-top:10px;background:#020617;border:1px solid #1e293b;border-radius:10px;padding:8px 10px;";
+      hlBox.style.cssText =
+        "margin-top:10px;background:#020617;border:1px solid #1e293b;border-radius:10px;padding:8px 10px;";
       const hlTitle = document.createElement("div");
       hlTitle.style.cssText = "font-size:11px;font-weight:700;color:#fda4af;margin-bottom:4px;";
       hlTitle.textContent = "Tín hiệu rủi ro phát hiện trong hội thoại:";
@@ -471,24 +747,24 @@
         "flex:1;padding:7px 10px;border:none;border-radius:8px;background:#4f46e5;" +
           "color:#fff;font-weight:700;font-size:11.5px;cursor:pointer;",
         () => {
-          buddyBtn.textContent = "Đang gửi (đã che PII)...";
+          buddyBtn.textContent = "Đang gửi (đã ẩn thông tin cá nhân)...";
           chrome.runtime.sendMessage(
             {
               type: "SEND_BUDDY_ALERT",
-              mentorAlias: detectChatPartnerName(),
+              mentorAlias: detectChatPartnerName(activeCtx),
               message: data.buddy_alert_text || sourceText.slice(0, 500),
               threadId: data.thread_id || null,
             },
             (resp) => {
               if (resp && resp.ok && resp.data) {
                 buddyBtn.textContent = resp.data.telegram_dispatched
-                  ? "✅ Đã gửi Telegram bạn thân (đã che PII)!"
-                  : "✅ Đã che PII & copy cảnh báo!";
+                  ? "✅ Đã gửi Telegram bạn thân (đã ẩn thông tin cá nhân)!"
+                  : "✅ Đã ẩn thông tin cá nhân & copy cảnh báo!";
                 if (resp.data.masked_alert_text) {
                   navigator.clipboard.writeText(resp.data.masked_alert_text).catch(() => {});
                 }
               } else {
-                buddyBtn.textContent = "⚠️ Không gửi được (kiểm tra Backend)";
+                buddyBtn.textContent = "⚠️ Không gửi được (kiểm tra máy chủ cục bộ)";
               }
             }
           );
@@ -501,7 +777,9 @@
     const privacyNote = document.createElement("div");
     privacyNote.style.cssText = "font-size:10.5px;color:#64748b;margin-top:8px;";
     privacyNote.textContent =
-      "🔒 Đã tự ẩn thông tin cá nhân nhạy cảm • Đối phương không thấy thẻ này.";
+      scanMode === "full_visible"
+        ? "🔒 Chỉ đọc các dòng đang hiển thị trên màn hình (tin cũ chưa tải không bị đọc) • Đã tự ẩn SĐT/STK/CCCD/OTP • Đối phương không thấy thẻ này."
+        : "🔒 Đã tự ẩn thông tin cá nhân nhạy cảm • Đối phương không thấy thẻ này.";
     card.appendChild(privacyNote);
     document.body.appendChild(card);
   }
@@ -511,6 +789,12 @@
     const verdict = data.verdict || "SAFE";
     const borderColor =
       verdict === "MALICIOUS" ? "#f43f5e" : verdict === "SUSPICIOUS" ? "#f59e0b" : "#10b981";
+    const verdictLabel =
+      verdict === "MALICIOUS"
+        ? "NGUY HIỂM"
+        : verdict === "SUSPICIOUS"
+          ? "ĐÁNG NGỜ"
+          : "AN TOÀN";
 
     const card = document.createElement("div");
     card.id = CARD_ID;
@@ -524,7 +808,7 @@
     header.style.cssText = "display:flex;justify-content:space-between;align-items:center;";
     const title = document.createElement("div");
     title.style.cssText = "font-weight:700;";
-    title.textContent = `🛡️ Soi Link (${data.etld_plus_one || "unknown"}): ${verdict} (${data.risk_score ?? 0}/100)`;
+    title.textContent = `🛡️ Soi liên kết (${data.etld_plus_one || "unknown"}): ${verdictLabel} — Mức rủi ro: ${data.risk_score ?? 0}/100`;
     const closeBtn = createStyledButton(
       "×",
       "background:transparent;border:none;color:#94a3b8;font-size:18px;cursor:pointer;",
@@ -537,21 +821,28 @@
     if (findings.length === 0) {
       const okEl = document.createElement("div");
       okEl.style.cssText = "margin-top:8px;color:#6ee7b7;font-size:12px;";
-      okEl.textContent = "Chưa phát hiện scope OAuth nguy hiểm, giả mạo thương hiệu hay SSRF.";
+      okEl.textContent = "Chưa phát hiện yêu cầu cấp quyền nguy hiểm hay tên miền giả mạo.";
       card.appendChild(okEl);
     } else {
       findings.slice(0, 4).forEach((f) => {
         const item = document.createElement("div");
-        item.style.cssText = "margin-top:6px;padding:6px 8px;background:#020617;border-radius:8px;font-size:11.5px;color:#fecdd3;";
-        item.textContent = `[${f.rule_id}] ${f.detail}`;
+        item.style.cssText =
+          "margin-top:6px;padding:6px 8px;background:#020617;border-radius:8px;font-size:11.5px;color:#fecdd3;";
+        item.textContent = `• ${f.detail}`;
         card.appendChild(item);
       });
     }
     document.body.appendChild(card);
   }
 
-  function triggerScanText(text, scannedLinesCount = 1) {
+  // ------------------------------------------------------------------
+  // 3 Independent Scan Triggers (User-Initiated ONLY)
+  // ------------------------------------------------------------------
+  function triggerScanText(text, scannedLinesCount = 1, scanOptions = {}) {
     const cleaned = String(text || "").trim();
+    const scanMode = scanOptions.mode || "selection";
+    const activeCtx = scanOptions.context || null;
+
     if (!cleaned) {
       renderLoadingCard(
         "🛡️ Không tìm thấy nội dung chat",
@@ -559,12 +850,17 @@
       );
       return;
     }
+
     removeElementById(PILL_ID);
-    const partner = detectChatPartnerName();
-    renderLoadingCard(
-      `🛡️ MentorShield đang soi hội thoại (${partner})...`,
-      `Đã trích xuất ${scannedLinesCount} dòng chat (tự che STK/SĐT/CCCD trước khi phân tích). Đối phương hoàn toàn không biết.`
-    );
+    const partner = detectChatPartnerName(activeCtx);
+    const loadingDetail =
+      scanMode === "full_visible"
+        ? `Đã đọc ${scannedLinesCount} dòng đang hiển thị trong khung chat (tối đa ${MAX_DOM_LINES} dòng hiện có trên màn hình; tự ẩn SĐT/STK/CCCD trước khi phân tích). Đối phương hoàn toàn không biết.`
+        : scanMode === "selected_messages"
+          ? `Đang soi riêng ${scannedLinesCount} dòng trong các tin nhắn bạn đã tick chọn (tự ẩn SĐT/STK/CCCD trước khi phân tích). Đối phương hoàn toàn không biết.`
+          : `Đang soi đoạn bạn vừa bôi đen (${scannedLinesCount} dòng; tự ẩn SĐT/STK/CCCD trước khi phân tích). Đối phương hoàn toàn không biết.`;
+
+    renderLoadingCard(`🛡️ MentorShield đang kiểm tra (${partner})...`, loadingDetail);
 
     chrome.runtime.sendMessage(
       {
@@ -575,29 +871,59 @@
       },
       (resp) => {
         if (chrome.runtime.lastError || !resp || !resp.ok) {
-          renderThreadResultCard(localFallbackAnalyze(cleaned), cleaned, scannedLinesCount);
+          renderThreadResultCard(
+            localFallbackAnalyze(cleaned),
+            cleaned,
+            scannedLinesCount,
+            scanOptions
+          );
           return;
         }
-        renderThreadResultCard(resp.data, cleaned, scannedLinesCount);
+        renderThreadResultCard(resp.data, cleaned, scannedLinesCount, scanOptions);
       }
     );
   }
 
-  function triggerScanFullConversation() {
-    const lines = extractConversationFromDom();
+  // Mode 2 Trigger: Strictly analyzes ONLY tick-selected bubbles (NEVER falls back to full chat)
+  function triggerScanSelectedMessages() {
+    const lines = extractSelectedMessagesFromDom();
     if (lines.length === 0) {
       renderLoadingCard(
-        "🛡️ Chưa đọc được tin nhắn nào",
-        "Hãy bấm vào một khung chat cụ thể rồi nhấn lại nút '🛡️ Quét hội thoại này'."
+        "🛡️ Chưa trích xuất được tin đã tick chọn",
+        "MentorShield không tự động quét cả hội thoại để tôn trọng phạm vi bạn chọn. Hãy thử bôi đen trực tiếp đoạn tin nhắn hoặc bấm 'Sao chép' rồi dán vào popup Extension."
       );
       return;
     }
-    triggerScanText(lines.join("\n"), lines.length);
+    triggerScanText(lines.join("\n"), lines.length, { mode: "selected_messages" });
+  }
+
+  // Mode 3 Trigger: Scans currently loaded visible messages in active conversation pane (up to 200 lines)
+  function triggerScanFullConversation() {
+    const ctx = getActiveConversationContext();
+    if (!ctx) {
+      renderLoadingCard(
+        "🛡️ Chưa phát hiện khung hội thoại đang mở",
+        "Hãy mở một cuộc trò chuyện (Zalo, Messenger, khung chat Facebook, Discord, Telegram Web hoặc mở 1 email Gmail) rồi bấm '🛡️ Quét hội thoại này'."
+      );
+      return;
+    }
+    const lines = extractVisibleConversationFromDom(ctx);
+    if (lines.length === 0) {
+      renderLoadingCard(
+        "🛡️ Chưa đọc được dòng tin nhắn nào đang hiển thị",
+        "Hãy mở một cuộc hội thoại có tin nhắn văn bản đang hiển thị rồi nhấn lại nút '🛡️ Quét hội thoại này'."
+      );
+      return;
+    }
+    triggerScanText(lines.join("\n"), lines.length, {
+      mode: "full_visible",
+      context: ctx,
+    });
   }
 
   function triggerScanUrl(url) {
     removeElementById(PILL_ID);
-    renderLoadingCard("🛡️ MentorShield đang soi Link / OAuth...");
+    renderLoadingCard("🛡️ MentorShield đang kiểm tra liên kết...");
     chrome.runtime.sendMessage({ type: "ANALYZE_URL", url }, (resp) => {
       if (chrome.runtime.lastError || !resp || !resp.ok) {
         renderUrlResultCard({
@@ -606,8 +932,7 @@
           risk_score: 40,
           findings: [
             {
-              rule_id: "BACKEND_OFFLINE",
-              detail: "Không kết nối được Backend http://127.0.0.1:8000.",
+              detail: "Không kết nối được máy chủ phân tích cục bộ http://127.0.0.1:8000.",
             },
           ],
         });
@@ -618,8 +943,53 @@
   }
 
   // ------------------------------------------------------------------
-  // 1. Auto-appearing Pill ONLY when Zalo Web multi-select ("X Đã chọn") is active
-  //    Zero clutter on Facebook News Feed or idle chat windows!
+  // 1. Floating Dock "🛡️ Quét hội thoại này"
+  //    Mounts ONLY when a valid active conversation pane is open.
+  //    Zero duplicates on SPA chat switch; hidden on Facebook News Feed / Gmail Inbox.
+  //    NEVER auto-sends chat text until user explicitly clicks.
+  // ------------------------------------------------------------------
+  function syncFullConversationDock() {
+    if (!IS_TOP_FRAME) return;
+
+    const existingNodes = document.querySelectorAll(`#${FULL_SCAN_DOCK_ID}`);
+    if (existingNodes.length > 1) {
+      for (let i = 1; i < existingNodes.length; i += 1) {
+        existingNodes[i].remove();
+      }
+    }
+    const existing = existingNodes[0] || null;
+
+    if (!hasActiveConversationPane()) {
+      if (existing) existing.remove();
+      return;
+    }
+
+    if (existing) return;
+
+    const dock = createStyledButton(
+      "🛡️ Quét hội thoại này",
+      "position:fixed;bottom:20px;right:20px;z-index:2147483647;" +
+        "background:#0f172a;color:#fff;border:1.5px solid #38bdf8;border-radius:999px;" +
+        "padding:10px 16px;font-family:system-ui,-apple-system,sans-serif;font-size:12.5px;font-weight:700;" +
+        "cursor:pointer;box-shadow:0 10px 28px rgba(15,23,42,0.55);",
+      (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        triggerScanFullConversation();
+      }
+    );
+    dock.id = FULL_SCAN_DOCK_ID;
+    dock.title = `Quét tối đa ${MAX_DOM_LINES} dòng đang hiển thị trong hội thoại này (không cần bôi đen)`;
+    dock.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    document.body.appendChild(dock);
+  }
+
+  // ------------------------------------------------------------------
+  // 2. Auto-appearing Pill ONLY when Zalo Web multi-select ("X Đã chọn") is active
+  //    Clicking it calls triggerScanSelectedMessages() (strictly selected bubbles only!)
   // ------------------------------------------------------------------
   function detectZaloMultiSelectCount() {
     const host = window.location.hostname.toLowerCase();
@@ -648,7 +1018,13 @@
   function syncZaloMultiSelectPill() {
     if (!IS_TOP_FRAME) return;
     const count = detectZaloMultiSelectCount();
-    const existing = document.getElementById(ZALO_BAR_PILL_ID);
+    const existingNodes = document.querySelectorAll(`#${ZALO_BAR_PILL_ID}`);
+    if (existingNodes.length > 1) {
+      for (let i = 1; i < existingNodes.length; i += 1) {
+        existingNodes[i].remove();
+      }
+    }
+    const existing = existingNodes[0] || null;
 
     if (count <= 0) {
       if (existing) existing.remove();
@@ -678,13 +1054,13 @@
     pill.addEventListener("click", (e) => {
       e.preventDefault();
       e.stopPropagation();
-      triggerScanFullConversation();
+      triggerScanSelectedMessages();
     });
     document.body.appendChild(pill);
   }
 
   // ------------------------------------------------------------------
-  // 2. Highlight-to-Scan Floating Pill (for single/partial text selection)
+  // 3. Highlight-to-Scan Floating Pill (Mode 1: single/partial text selection)
   // ------------------------------------------------------------------
   function showSelectionPill(x, y, selectedText) {
     removeElementById(PILL_ID);
@@ -708,7 +1084,7 @@
       e.preventDefault();
       e.stopPropagation();
       const lineCount = selectedText.split(/\r?\n/).filter((l) => l.trim()).length || 1;
-      triggerScanText(selectedText, lineCount);
+      triggerScanText(selectedText, lineCount, { mode: "selection" });
     });
     document.body.appendChild(pill);
   }
@@ -773,7 +1149,9 @@
     if (!msg || !msg.type) return false;
     if (msg.type === "CONTEXT_SCAN_TEXT") {
       const txt = msg.text || lastSelectedText;
-      triggerScanText(txt, txt.split(/\r?\n/).filter((l) => l.trim()).length || 1);
+      triggerScanText(txt, txt.split(/\r?\n/).filter((l) => l.trim()).length || 1, {
+        mode: "selection",
+      });
       sendResponse({ ok: true });
       return true;
     }
@@ -793,7 +1171,7 @@
   });
 
   // ------------------------------------------------------------------
-  // 3. OAuth Scope Guard & Executable Download Warning
+  // 4. OAuth Scope Guard & Executable Download Warning
   // ------------------------------------------------------------------
   function renderNudgeBanner({ titleText, descText, targetPath, alertKey }) {
     if (currentAlertKey === alertKey) return;
@@ -808,7 +1186,8 @@
       "font-size:12.5px;line-height:1.45;box-shadow:0 10px 30px rgba(0,0,0,0.45);max-width:330px;";
 
     const header = document.createElement("div");
-    header.style.cssText = "display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:700;";
+    header.style.cssText =
+      "display:flex;justify-content:space-between;align-items:center;gap:8px;font-weight:700;";
     header.textContent = titleText;
 
     const closeBtn = createStyledButton(
@@ -859,7 +1238,8 @@
       if (RISKY_FILE_LINK_REGEX.test(href)) {
         renderNudgeBanner({
           titleText: "Cảnh báo file thực thi từ khung chat!",
-          descText: "Bạn sắp tải file cài đặt/thực thi (.exe/.apk/.ps1). Hãy quét tĩnh trên MentorShield trước.",
+          descText:
+            "Bạn sắp tải file cài đặt/thực thi (.exe/.apk/.ps1). Hãy quét tĩnh trên MentorShield trước.",
           targetPath: `/analyze?tab=artifact&url=${encodeURIComponent(href)}`,
           alertKey: "dl:" + href,
         });
@@ -870,17 +1250,49 @@
 
   checkOAuthPage();
 
-  // Watch Zalo Web DOM changes (debounced) so the multi-select pill appears ONLY while bubbles are selected
-  if (IS_TOP_FRAME && window.location.hostname.toLowerCase().includes("zalo.me")) {
-    let zaloTimer = null;
-    const scheduleSync = () => {
-      if (zaloTimer) clearTimeout(zaloTimer);
-      zaloTimer = setTimeout(syncZaloMultiSelectPill, 120);
-    };
-    scheduleSync();
-    const observer = new MutationObserver(scheduleSync);
-    if (document.documentElement) {
-      observer.observe(document.documentElement, { childList: true, subtree: true });
+  // ------------------------------------------------------------------
+  // 5. Dynamic SPA Conversation Observer (Top Frame Only)
+  //    Mounts/removes the floating dock & Zalo multi-select pill cleanly
+  //    when opening/closing/switching chats without duplicating or auto-scanning.
+  // ------------------------------------------------------------------
+  if (IS_TOP_FRAME) {
+    const host = window.location.hostname.toLowerCase();
+    const isSupportedHost = SUPPORTED_CONVERSATION_HOSTS.some((h) => host.includes(h));
+    if (isSupportedHost) {
+      let uiSyncTimer = null;
+      const runUiSync = () => {
+        syncFullConversationDock();
+        if (host.includes("zalo.me")) {
+          syncZaloMultiSelectPill();
+        }
+      };
+      const scheduleUiSync = () => {
+        if (uiSyncTimer) clearTimeout(uiSyncTimer);
+        uiSyncTimer = setTimeout(runUiSync, 160);
+      };
+
+      runUiSync();
+
+      const observer = new MutationObserver((mutations) => {
+        const hasExternalMutation = mutations.some((m) => !isInsideMentorShieldUi(m.target));
+        if (hasExternalMutation) {
+          scheduleUiSync();
+        }
+      });
+      if (document.documentElement) {
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+      }
+      window.addEventListener("popstate", scheduleUiSync);
+      window.addEventListener("hashchange", scheduleUiSync);
+      document.addEventListener(
+        "click",
+        (event) => {
+          if (!isInsideMentorShieldUi(event.target)) {
+            scheduleUiSync();
+          }
+        },
+        true
+      );
     }
   }
 })();
