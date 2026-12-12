@@ -1,5 +1,5 @@
 // MentorShield MV3 In-Chat Guard:
-// 1. 1-Click "Quét hội thoại này" floating dock button (reads full visible chat OR Zalo multi-selected bubbles!)
+// 1. 1-Click "Quét hội thoại này" floating dock button (reads the full visible conversation; no text selection needed)
 // 2. Highlight-to-Scan floating pill + Right-click Context Menu
 // 3. OAuth Over-Privileged Scope Guard + Executable Download Warning
 //
@@ -12,6 +12,7 @@
 
   const APP_BASE = "http://localhost:5173";
   const ZALO_BAR_PILL_ID = "mentorshield-zalo-select-pill";
+  const FULL_SCAN_DOCK_ID = "mentorshield-full-scan-dock";
   const PILL_ID = "mentorshield-selection-pill";
   const CARD_ID = "mentorshield-result-card";
   const NUDGE_ID = "mentorshield-nudge";
@@ -35,6 +36,7 @@
     while (cur) {
       if (
         cur.id === ZALO_BAR_PILL_ID ||
+        cur.id === FULL_SCAN_DOCK_ID ||
         cur.id === PILL_ID ||
         cur.id === CARD_ID ||
         cur.id === NUDGE_ID
@@ -83,7 +85,7 @@
         out.push(line);
       }
     }
-    return out.slice(-45);
+    return out.slice(-200);
   }
 
   function detectChatPartnerName() {
@@ -135,7 +137,7 @@
       });
     };
 
-    // 1. Zalo Web (supports BOTH multi-selected blue bubbles AND full visible conversation)
+    // 1. Zalo Web: always read the full visible conversation
     if (host.includes("zalo.me")) {
       const msgContainer =
         document.querySelector("#messageViewScroll") ||
@@ -144,24 +146,13 @@
         document.querySelector('[data-id="div_Main_MsgView"]') ||
         document.body;
 
-      // Priority A: If user multi-selected bubbles on Zalo ("X Đã chọn")
-      const selectedBubbles = msgContainer.querySelectorAll(
-        ".chat-item.selected, .message-item.selected, .card.selected, [class*='selected'] .text, [class*='selected'] .card--text, [aria-selected='true']"
+      const zaloMsgNodes = msgContainer.querySelectorAll(
+        ".card--text .text, .card--text, [data-component='message-text-content'], .text-is-message, .bb-msg-content-text, .card .text"
       );
-      if (selectedBubbles.length > 0) {
-        collectFromNodes(selectedBubbles, 60);
-      }
-
-      // Priority B: Full visible conversation messages inside Zalo chat pane
-      if (collected.length === 0) {
-        const zaloMsgNodes = msgContainer.querySelectorAll(
-          ".card--text .text, .card--text, [data-component='message-text-content'], .text-is-message, .bb-msg-content-text, .card .text"
-        );
-        if (zaloMsgNodes.length > 0) {
-          collectFromNodes(zaloMsgNodes, 60);
-        } else if (msgContainer && msgContainer !== document.body) {
-          collected.push(msgContainer.innerText || "");
-        }
+      if (zaloMsgNodes.length > 0) {
+        collectFromNodes(zaloMsgNodes, 60);
+      } else if (msgContainer && msgContainer !== document.body) {
+        collected.push(msgContainer.innerText || "");
       }
     }
     // 2. Messenger & Facebook Web
@@ -533,7 +524,7 @@
     if (!cleaned) {
       renderLoadingCard(
         "🛡️ Không tìm thấy nội dung chat",
-        "Hãy mở một cuộc hội thoại (hoặc bôi đen tin nhắn) rồi bấm Quét lại."
+        "Hãy mở một cuộc hội thoại rồi bấm Quét hội thoại."
       );
       return;
     }
@@ -566,11 +557,34 @@
     if (lines.length === 0) {
       renderLoadingCard(
         "🛡️ Chưa đọc được tin nhắn nào",
-        "Hãy bấm vào một khung chat cụ thể rồi nhấn lại nút '🛡️ Quét hội thoại này'."
+        "Hãy mở một cuộc hội thoại rồi nhấn lại nút '🛡️ Quét hội thoại này'."
       );
       return;
     }
     triggerScanText(lines.join("\n"), lines.length);
+  }
+
+  function mountFullConversationDock() {
+    if (!IS_TOP_FRAME || document.getElementById(FULL_SCAN_DOCK_ID)) return;
+
+    const host = window.location.hostname.toLowerCase();
+    const chatHosts = ["messenger.com", "facebook.com", "zalo.me", "discord.com", "web.telegram.org"];
+    if (!chatHosts.some((chatHost) => host.includes(chatHost))) return;
+
+    const dock = createStyledButton(
+      "🛡️ Quét hội thoại này",
+      "position:fixed;bottom:20px;right:20px;z-index:2147483647;" +
+        "background:#0f172a;color:#fff;border:1.5px solid #38bdf8;border-radius:999px;" +
+        "padding:10px 16px;font-family:system-ui,-apple-system,sans-serif;font-size:12.5px;font-weight:750;" +
+        "cursor:pointer;box-shadow:0 10px 28px rgba(15,23,42,0.55);",
+      (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        triggerScanFullConversation();
+      }
+    );
+    dock.id = FULL_SCAN_DOCK_ID;
+    document.body.appendChild(dock);
   }
 
   function triggerScanUrl(url) {
@@ -847,6 +861,7 @@
   );
 
   checkOAuthPage();
+  mountFullConversationDock();
 
   // Watch Zalo Web DOM changes (debounced) so the multi-select pill appears ONLY while bubbles are selected
   if (IS_TOP_FRAME && window.location.hostname.toLowerCase().includes("zalo.me")) {
