@@ -190,7 +190,7 @@ def _call_gemini_structured(
     *,
     api_key: str,
     model: str = "gemini-3.5-flash-lite",
-    timeout_s: float = 4.0,
+    timeout_s: float = 15.0,
 ) -> dict[str, Any] | None:
     """Synchronous Gemini structured JSON helper (retained for backward compatibility & unit test hooks)."""
     if not api_key or httpx is None:
@@ -207,14 +207,26 @@ def _call_gemini_structured(
     }
     try:
         with httpx.Client(timeout=timeout_s) as client:
-            resp = client.post(endpoint, params={"key": api_key}, json=payload)
+            resp = client.post(
+                endpoint,
+                headers={"x-goog-api-key": api_key},
+                json=payload,
+            )
             resp.raise_for_status()
             data = resp.json()
-            text_out = data["candidates"][0]["content"]["parts"][0]["text"]
+            parts = data["candidates"][0]["content"]["parts"]
+            text_out = "".join(p.get("text", "") for p in parts if not p.get("thought"))
             parsed = _extract_json_object(str(text_out))
             if isinstance(parsed, dict) and "verdict" in parsed:
                 return parsed
-    except Exception:
+    except Exception as exc:
+        import logging
+
+        logging.getLogger("mentorshield.gemini").warning(
+            "Gemini call failed (%s, http=%s); using rule fallback",
+            type(exc).__name__,
+            getattr(getattr(exc, "response", None), "status_code", None),
+        )
         return None
     return None
 

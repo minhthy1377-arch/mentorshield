@@ -22,6 +22,8 @@ class AnalyzeThreadRequest(BaseModel):
     platform: str = Field(default="zalo", max_length=40)
     source_device: SourceDevice = "pc_web"
     messages: list[ThreadMessage] = Field(..., min_length=1, max_length=100)
+    guardian_auto_enabled: bool = False
+    guardian_chat_id: str | None = Field(default=None, max_length=64)
 
 
 class AnalyzeUrlRequest(BaseModel):

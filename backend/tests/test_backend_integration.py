@@ -13,7 +13,7 @@ import unittest
 import zipfile
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
@@ -194,6 +194,60 @@ class BackendIntegrationTests(unittest.TestCase):
     # ------------------------------------------------------------------
     # Piece 3: Telegram Companion Bot & PII-Masked Buddy Alert Dispatch
     # ------------------------------------------------------------------
+    def test_auto_guardian_alert_only_sends_for_opted_in_phase4_pivot(self) -> None:
+        payload = {
+            "mentor_alias": "Anh Nam 0912.345.678",
+            "platform": "zalo",
+            "source_device": "pc_ext",
+            "guardian_auto_enabled": True,
+            "guardian_chat_id": "123456789",
+            "messages": [
+                {
+                    "timestamp": "2026-12-12",
+                    "text": "Giữ kín đừng kể với lớp. Em đứng tên gắn thẻ cá nhân chạy Ads 15 triệu.",
+                    "amount_vnd": 15000000,
+                }
+            ],
+        }
+
+        with patch(
+            "app.main.send_buddy_alert_telegram",
+            new=AsyncMock(return_value=(True, "[MentorShield] masked", 2)),
+        ) as sender:
+            res = self.client.post("/api/v1/analyze/thread", json=payload)
+
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body["verdict"], "DANGER")
+        self.assertEqual(body["guardian_auto_status"], "sent")
+        sender.assert_awaited_once()
+        serialized = str(body)
+        self.assertNotIn("0912.345.678", serialized)
+
+    def test_auto_guardian_alert_does_not_send_without_explicit_opt_in(self) -> None:
+        payload = {
+            "mentor_alias": "Anh Nam",
+            "platform": "zalo",
+            "source_device": "pc_web",
+            "messages": [
+                {
+                    "timestamp": "2026-12-12",
+                    "text": "Giữ kín đừng kể với lớp. Em đứng tên gắn thẻ cá nhân chạy Ads 15 triệu.",
+                    "amount_vnd": 15000000,
+                }
+            ],
+        }
+
+        with patch(
+            "app.main.send_buddy_alert_telegram",
+            new=AsyncMock(return_value=(True, "[MentorShield] masked", 0)),
+        ) as sender:
+            res = self.client.post("/api/v1/analyze/thread", json=payload)
+
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["guardian_auto_status"], "threshold_not_met")
+        sender.assert_not_awaited()
+
     def test_telegram_bot_handles_chat_url_ssrf_and_zero_retention_photos(self) -> None:
         # 1. /start onboarding
         start_reply = asyncio.run(handle_telegram_update({"message": {"text": "/start", "from": {"first_name": "An"}}}))

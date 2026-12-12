@@ -59,6 +59,12 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [buddyCopied, setBuddyCopied] = useState(false);
   const [loadingChat, setLoadingChat] = useState(false);
+  const [guardianEnabled, setGuardianEnabled] = useState(() =>
+    localStorage.getItem("mentorshield_guardian_enabled") === "true"
+  );
+  const [guardianChatId, setGuardianChatId] = useState(
+    () => localStorage.getItem("mentorshield_guardian_chat_id") || ""
+  );
 
   // Tab 2: Artifact / URL / QR state
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -137,6 +143,8 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
         platform: "zalo",
         source_device: screenshots.length > 0 ? "mobile_pwa" : sourceDevice,
         messages,
+        guardian_auto_enabled: guardianEnabled,
+        guardian_chat_id: guardianChatId.trim() || null,
       });
       onModeChange(mode);
       setChatResult(data);
@@ -245,6 +253,38 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
         <div className="grid gap-5 lg:grid-cols-12">
           {/* Input Panel */}
           <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-4 lg:col-span-5">
+            <div className="rounded-lg border border-indigo-500/30 bg-indigo-950/20 p-3">
+              <label className="flex items-start gap-2 text-xs text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={guardianEnabled}
+                  onChange={(event) => {
+                    const enabled = event.target.checked;
+                    setGuardianEnabled(enabled);
+                    localStorage.setItem("mentorshield_guardian_enabled", String(enabled));
+                  }}
+                  className="mt-0.5 accent-rose-500"
+                />
+                <span>
+                  <strong className="text-white">Auto Guardian Alert</strong>
+                  <span className="mt-0.5 block text-slate-400">
+                    Chỉ gửi Telegram tự động khi phát hiện dấu hiệu lừa đảo nguy hiểm (mức rủi ro ≥ 85/100).
+                  </span>
+                </span>
+              </label>
+              {guardianEnabled && (
+                <input
+                  type="text"
+                  value={guardianChatId}
+                  onChange={(event) => {
+                    setGuardianChatId(event.target.value);
+                    localStorage.setItem("mentorshield_guardian_chat_id", event.target.value);
+                  }}
+                  placeholder="Chat ID Telegram người thân"
+                  className="mt-2 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-indigo-500 focus:outline-none"
+                />
+              )}
+            </div>
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -551,6 +591,23 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
                           : "Hỏi nhanh bạn thân / nhóm lớp"}
                       </button>
                     </div>
+                    {chatResult.guardian_auto_status && (
+                      <div
+                        className={`rounded-lg border px-3 py-2 text-xs ${
+                          chatResult.guardian_auto_status === "sent"
+                            ? "border-emerald-500/40 bg-emerald-950/30 text-emerald-300"
+                            : chatResult.guardian_auto_status === "not_configured"
+                              ? "border-amber-500/40 bg-amber-950/30 text-amber-300"
+                              : "border-slate-700 bg-slate-950 text-slate-400"
+                        }`}
+                      >
+                        {chatResult.guardian_auto_status === "sent"
+                          ? "Auto Guardian: đã gửi cảnh báo Telegram cho người thân."
+                          : chatResult.guardian_auto_status === "not_configured"
+                            ? "Auto Guardian: chưa gửi vì thiếu chat ID hoặc cấu hình Telegram."
+                            : "Auto Guardian: chưa kích hoạt vì chưa đạt ngưỡng rủi ro nguy hiểm."}
+                      </div>
+                    )}
                     <div className="space-y-2">
                       {chatResult.counter_questions.map((q, idx) => (
                         <div

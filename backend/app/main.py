@@ -114,9 +114,9 @@ def _extract_text_from_screenshots_gemini(
     *,
     api_key: str,
     model: str,
-    timeout_s: float = 4.0,
+    timeout_s: float = 15.0,
 ) -> str | None:
-    """Optional Gemini Flash multimodal OCR/extraction strictly in RAM (4s timeout)."""
+    """Optional Gemini Flash multimodal OCR/extraction strictly in RAM (15s timeout)."""
     if not api_key or httpx is None or not image_payloads:
         return None
     parts: list[dict[str, Any]] = [
@@ -143,12 +143,24 @@ def _extract_text_from_screenshots_gemini(
     }
     try:
         with httpx.Client(timeout=timeout_s) as client:
-            resp = client.post(endpoint, params={"key": api_key}, json=payload)
+            resp = client.post(
+                endpoint,
+                headers={"x-goog-api-key": api_key},
+                json=payload,
+            )
             resp.raise_for_status()
             data = resp.json()
-            text_out = data["candidates"][0]["content"]["parts"][0]["text"]
-            return str(text_out).strip() if text_out else None
-    except Exception:
+            parts_out = data["candidates"][0]["content"]["parts"]
+            text_out = "".join(p.get("text", "") for p in parts_out if not p.get("thought"))
+            return text_out.strip() or None
+    except Exception as exc:
+        import logging
+
+        logging.getLogger("mentorshield.gemini").warning(
+            "Gemini OCR failed (%s, http=%s)",
+            type(exc).__name__,
+            getattr(getattr(exc, "response", None), "status_code", None),
+        )
         return None
 
 
@@ -339,6 +351,37 @@ async def analyze_thread_endpoint(
         owner_user_id=claims["sub"] if claims else None,
     )
     result["thread_id"] = tid
+
+    # Auto Guardian: only Phase 4 pivots with explicit opt-in can trigger Telegram.
+    guardian_status = "threshold_not_met"
+    if payload.guardian_auto_enabled:
+        target_chat = (payload.guardian_chat_id or settings.default_buddy_chat_id or "").strip()
+        if not target_chat:
+            guardian_status = "not_configured"
+        elif (
+            result["verdict"] == "DANGER"
+            and result["current_phase"] == 4
+            and result["pivot_detected"]
+            and result["risk_score"] >= 85
+        ):
+            dispatched, _, redactions = await send_buddy_alert_telegram(
+                result["buddy_alert_text"],
+                mentor_alias=safe_alias,
+                chat_id=target_chat,
+            )
+            guardian_status = "sent" if dispatched else "not_configured"
+            await audit_logger.record_async(
+                "BUDDY_ALERT_SENT",
+                client_ip=_client_ip(request),
+                details={
+                    "thread_id": tid,
+                    "buddy_channel": "telegram",
+                    "trigger": "auto_guardian_phase4",
+                    "telegram_dispatched": dispatched,
+                    "redactions_applied": redactions,
+                },
+            )
+    result["guardian_auto_status"] = guardian_status
     return result
 
 

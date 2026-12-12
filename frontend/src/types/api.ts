@@ -15,6 +15,8 @@ export interface AnalyzeThreadRequest {
   platform: string;
   source_device: SourceDevice;
   messages: ThreadMessage[];
+  guardian_auto_enabled?: boolean;
+  guardian_chat_id?: string | null;
 }
 
 export interface TimelinePhase {
@@ -111,6 +113,7 @@ export interface AnalyzeThreadResponse {
   safe_actions?: string[];
   behavior_timeline?: BehaviorTimelineItem[];
   dual_llm_verification?: DualLLMVerification;
+  guardian_auto_status?: "sent" | "not_configured" | "threshold_not_met";
 }
 
 export interface ArtifactFinding {
