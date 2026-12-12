@@ -16,6 +16,20 @@ import type {
   SourceDevice,
 } from "../types/api";
 
+export class RateLimitError extends Error {
+  retryAfter: number;
+  constructor(retryAfter: number) {
+    super(`Thao tác quá nhanh, vui lòng thử lại sau ${retryAfter} giây.`);
+    this.name = "RateLimitError";
+    this.retryAfter = retryAfter;
+  }
+}
+
+function parseRetryAfter(res: Response): number {
+  const v = Number(res.headers.get("Retry-After"));
+  return Number.isFinite(v) && v > 0 ? v : 60;
+}
+
 const LOCAL_THREADS_KEY = "mentorshield_local_threads_v1";
 
 function loadLocalThreads(): MentorThreadDetail[] {
@@ -45,10 +59,12 @@ export async function analyzeThreadApi(
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+    if (res.status === 429) throw new RateLimitError(parseRetryAfter(res));
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as AnalyzeThreadResponse;
     return { data, mode: "live" };
-  } catch {
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
     const data = simulateAnalyzeThreadLocal(payload.mentor_alias, payload.messages);
     const threads = loadLocalThreads();
     const tid = payload.thread_id || `thread-${Date.now()}`;
@@ -100,12 +116,14 @@ export async function analyzeArtifactApi(
       body: form,
     });
     if (!res.ok) {
+      if (res.status === 429) throw new RateLimitError(parseRetryAfter(res));
       const errBody = await res.json().catch(() => ({}));
       throw new Error(errBody.detail || `HTTP ${res.status}`);
     }
     const data = (await res.json()) as AnalyzeArtifactResponse;
     return { data, mode: "live" };
-  } catch {
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
     return { data: simulateArtifactDemo(file.name), mode: "mock" };
   }
 }
@@ -122,6 +140,7 @@ export async function analyzeUrlApi(
       body: JSON.stringify({ url, source_device: sourceDevice, thread_id: threadId || null }),
     });
     if (!res.ok) {
+      if (res.status === 429) throw new RateLimitError(parseRetryAfter(res));
       const errBody = await res.json().catch(() => ({}));
       if (res.status === 400) {
         return {
@@ -140,7 +159,8 @@ export async function analyzeUrlApi(
     }
     const data = (await res.json()) as AnalyzeUrlResponse;
     return { data, mode: "live" };
-  } catch {
+  } catch (e) {
+    if (e instanceof RateLimitError) throw e;
     return { data: simulateUrlDemo(url), mode: "mock" };
   }
 }
