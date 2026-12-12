@@ -344,6 +344,37 @@ async def analyze_thread_endpoint(
         owner_user_id=claims["sub"] if claims else None,
     )
     result["thread_id"] = tid
+
+    # Auto Guardian: only Phase 4 pivots with explicit opt-in can trigger Telegram.
+    guardian_status = "threshold_not_met"
+    if payload.guardian_auto_enabled:
+        target_chat = (payload.guardian_chat_id or settings.default_buddy_chat_id or "").strip()
+        if not target_chat:
+            guardian_status = "not_configured"
+        elif (
+            result["verdict"] == "DANGER"
+            and result["current_phase"] == 4
+            and result["pivot_detected"]
+            and result["risk_score"] >= 85
+        ):
+            dispatched, _, redactions = await send_buddy_alert_telegram(
+                result["buddy_alert_text"],
+                mentor_alias=safe_alias,
+                chat_id=target_chat,
+            )
+            guardian_status = "sent" if dispatched else "not_configured"
+            await audit_logger.record_async(
+                "BUDDY_ALERT_SENT",
+                client_ip=_client_ip(request),
+                details={
+                    "thread_id": tid,
+                    "buddy_channel": "telegram",
+                    "trigger": "auto_guardian_phase4",
+                    "telegram_dispatched": dispatched,
+                    "redactions_applied": redactions,
+                },
+            )
+    result["guardian_auto_status"] = guardian_status
     return result
 
 
