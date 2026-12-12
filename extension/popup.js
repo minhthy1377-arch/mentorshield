@@ -1,5 +1,4 @@
 const BASE_URL = "http://localhost:5173";
-const DOCS_URL = "http://127.0.0.1:8000/docs";
 
 const inputEl = document.getElementById("quick-input");
 const resultEl = document.getElementById("quick-result");
@@ -52,10 +51,6 @@ scanBtn?.addEventListener("click", () => {
     ].filter(Boolean);
     resultEl.textContent = lines.join("\n");
   });
-});
-
-document.getElementById("open-docs")?.addEventListener("click", () => {
-  chrome.tabs.create({ url: DOCS_URL });
 });
 
 document.getElementById("open-analyze")?.addEventListener("click", () => {

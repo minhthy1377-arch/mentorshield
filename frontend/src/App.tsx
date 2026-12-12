@@ -1,32 +1,18 @@
-import React, { useState } from "react";
+import React from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { AnalyzePage } from "./pages/AnalyzePage";
-import { DashboardPage } from "./pages/DashboardPage";
-import { SandboxPage } from "./pages/SandboxPage";
 import { ThreadsPage } from "./pages/ThreadsPage";
 
 export const App: React.FC = () => {
-  const [apiMode, setApiMode] = useState<"live" | "mock">("mock");
-
   return (
     <BrowserRouter>
-      <Layout apiMode={apiMode}>
+      <Layout>
         <Routes>
           <Route path="/" element={<Navigate to="/threads" replace />} />
-          <Route
-            path="/threads"
-            element={<ThreadsPage onModeChange={setApiMode} />}
-          />
-          <Route
-            path="/analyze"
-            element={<AnalyzePage onModeChange={setApiMode} />}
-          />
-          <Route path="/sandbox" element={<SandboxPage />} />
-          <Route
-            path="/dashboard"
-            element={<DashboardPage onModeChange={setApiMode} />}
-          />
+          <Route path="/threads" element={<ThreadsPage />} />
+          <Route path="/analyze" element={<AnalyzePage />} />
+          <Route path="*" element={<Navigate to="/threads" replace />} />
         </Routes>
       </Layout>
     </BrowserRouter>

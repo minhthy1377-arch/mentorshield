@@ -140,7 +140,7 @@ class HybridDatabaseStore:
 
         if self._pool is not None:
             try:
-                async with self._pool.acquire() as conn:
+                async with self._pool.acquire(timeout=3.0) as conn:
                     uid = _valid_uuid_or_none(owner_user_id) or await self._ensure_guest_user_id(conn)
                     valid_tid = _valid_uuid_or_none(thread_id)
                     existing = None
@@ -239,7 +239,7 @@ class HybridDatabaseStore:
     async def list_threads(self, limit: int = 50) -> list[dict[str, Any]]:
         if self._pool is not None:
             try:
-                async with self._pool.acquire() as conn:
+                async with self._pool.acquire(timeout=3.0) as conn:
                     rows = await conn.fetch(
                         """
                         SELECT id::text AS id, mentor_alias, platform,
@@ -275,7 +275,7 @@ class HybridDatabaseStore:
             valid_tid = _valid_uuid_or_none(thread_id)
             if valid_tid:
                 try:
-                    async with self._pool.acquire() as conn:
+                    async with self._pool.acquire(timeout=3.0) as conn:
                         t_row = await conn.fetchrow(
                             """
                             SELECT id::text AS id, mentor_alias, platform,
@@ -357,7 +357,7 @@ class HybridDatabaseStore:
         key = (indicator_type, indicator_value.strip().lower())
         if self._pool is not None:
             try:
-                async with self._pool.acquire() as conn:
+                async with self._pool.acquire(timeout=3.0) as conn:
                     row = await conn.fetchrow(
                         """
                         SELECT indicator_type, indicator_value, verdict, category, report_count, metadata
@@ -418,7 +418,7 @@ class HybridDatabaseStore:
 
         if self._pool is not None:
             try:
-                async with self._pool.acquire() as conn:
+                async with self._pool.acquire(timeout=3.0) as conn:
                     await conn.execute(
                         """
                         INSERT INTO artifact_intel (
@@ -449,11 +449,60 @@ class HybridDatabaseStore:
     # Long-Con Playbooks & Dashboard Stats
     # ------------------------------------------------------------------
 
+    async def upsert_playbook(self, playbook: dict[str, Any]) -> bool:
+        """Persist a newly trained/updated playbook into PostgreSQL `longcon_playbooks` if connected."""
+        if self._pool is None:
+            return False
+        code = str(playbook.get("code") or "").strip().upper()[:64]
+        title = mask_pii_text(str(playbook.get("title") or "").strip())[:200]
+        if not code or not title:
+            return False
+        phase_patterns = {
+            "scam_category": playbook.get("scam_category", "PSYCHOLOGICAL_MANIPULATION"),
+            "severity": playbook.get("severity", "HIGH"),
+            "trigger_patterns": list(playbook.get("trigger_patterns") or []),
+            "context_patterns": list(playbook.get("context_patterns") or []),
+            "example_utterances": list(playbook.get("example_utterances") or []),
+        }
+        risk_explanation = mask_pii_text(str(playbook.get("risk_explanation") or "").strip())[:500]
+        counter_questions = [mask_pii_text(str(q).strip())[:240] for q in (playbook.get("counter_questions") or [])]
+        try:
+            async with self._pool.acquire(timeout=3.0) as conn:
+                await conn.execute(
+                    """
+                    INSERT INTO longcon_playbooks (code, title, phase_patterns, risk_explanation, counter_questions)
+                    VALUES ($1, $2, $3::jsonb, $4, $5::jsonb)
+                    ON CONFLICT (code) DO UPDATE SET
+                        title = EXCLUDED.title,
+                        phase_patterns = EXCLUDED.phase_patterns,
+                        risk_explanation = EXCLUDED.risk_explanation,
+                        counter_questions = EXCLUDED.counter_questions
+                    """,
+                    code,
+                    title,
+                    json.dumps(phase_patterns, ensure_ascii=False),
+                    risk_explanation,
+                    json.dumps(counter_questions, ensure_ascii=False),
+                )
+            return True
+        except Exception:
+            return False
+
+    async def delete_playbook(self, code: str) -> bool:
+        if self._pool is None:
+            return False
+        try:
+            async with self._pool.acquire(timeout=3.0) as conn:
+                await conn.execute("DELETE FROM longcon_playbooks WHERE code = $1", code.strip().upper()[:64])
+            return True
+        except Exception:
+            return False
+
     async def fetch_playbooks(self) -> list[dict[str, Any]]:
         if self._pool is None:
             return []
         try:
-            async with self._pool.acquire() as conn:
+            async with self._pool.acquire(timeout=3.0) as conn:
                 rows = await conn.fetch(
                     """
                     SELECT code, title, phase_patterns, risk_explanation, counter_questions
@@ -477,7 +526,7 @@ class HybridDatabaseStore:
     async def get_dashboard_stats(self) -> dict[str, Any]:
         if self._pool is not None:
             try:
-                async with self._pool.acquire() as conn:
+                async with self._pool.acquire(timeout=3.0) as conn:
                     total_threads = int(await conn.fetchval("SELECT COUNT(*) FROM mentor_threads") or 0)
                     pivots = int(await conn.fetchval("SELECT COUNT(*) FROM mentor_threads WHERE pivot_detected = TRUE") or 0)
                     dev_rows = await conn.fetch(

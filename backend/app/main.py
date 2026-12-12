@@ -19,15 +19,18 @@ from app.db_store import (
     prepare_asyncpg_pool_kwargs,
 )
 from app.engines.fsm_4phase import analyze_thread, analyze_thread_async, extract_amount_vnd
+from app.engines.playbook_rag import PlaybookValidationError, playbook_rag_engine
 from app.engines.static_scanner import scan_artifact_bytes, scan_url
 from app.schemas import (
     AnalyzeThreadRequest,
     AnalyzeUrlRequest,
     BuddyAlertRequest,
     BuddyAlertResponse,
+    FeedbackRequest,
     LoginRequest,
     RegisterRequest,
     TokenResponse,
+    TrainPlaybookRequest,
     UserPublic,
 )
 from app.security.audit import audit_logger, normalize_zip_event_type
@@ -73,6 +76,9 @@ async def lifespan(_app: FastAPI):
             _DB_POOL = await asyncpg.create_pool(**pool_kwargs)
             audit_logger.set_db_pool(_DB_POOL)
             db_store.set_pool(_DB_POOL)
+            db_playbooks = await db_store.fetch_playbooks()
+            if db_playbooks:
+                playbook_rag_engine.sync_from_database_rows(db_playbooks)
         except Exception:
             _DB_POOL = None
             audit_logger.set_db_pool(None)
@@ -100,7 +106,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=list(settings.cors_origins),
     allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
 )
 
@@ -174,6 +180,7 @@ async def health() -> dict[str, Any]:
         "dual_llm_enabled": settings.dual_llm_enabled and bool(settings.groq_api_key.strip()),
         "postgres_connected": db_store.is_postgres_connected,
         "telegram_configured": bool(settings.telegram_bot_token.strip()),
+        "playbooks_loaded": playbook_rag_engine.stats()["total_playbooks"],
     }
 
 
@@ -649,9 +656,93 @@ async def get_thread(thread_id: str) -> dict[str, Any]:
 
 @app.get("/api/v1/playbooks")
 async def list_playbooks() -> list[dict[str, Any]]:
-    return await db_store.fetch_playbooks()
+    if db_store.is_postgres_connected:
+        db_rows = await db_store.fetch_playbooks()
+        if db_rows:
+            playbook_rag_engine.sync_from_database_rows(db_rows)
+    return playbook_rag_engine.list_playbooks()
+
+
+@app.post("/api/v1/playbooks/train", status_code=status.HTTP_201_CREATED)
+async def train_playbook_endpoint(
+    payload: TrainPlaybookRequest,
+    request: Request,
+    _claims: dict[str, Any] | None = Depends(get_optional_user_claims),
+) -> dict[str, Any]:
+    """Teach MentorShield a new scam scenario with PII masking, Prompt Injection blocking & Hard-Negative Gate."""
+    try:
+        entry = playbook_rag_engine.train_playbook(
+            code=payload.code,
+            title=payload.title,
+            scam_category=payload.scam_category,
+            severity=payload.severity,
+            trigger_patterns=payload.trigger_patterns,
+            context_patterns=payload.context_patterns,
+            example_utterances=payload.example_utterances,
+            risk_explanation=payload.risk_explanation,
+            counter_questions=payload.counter_questions,
+        )
+    except PlaybookValidationError as exc:
+        if exc.code == "PROMPT_INJECTION_BLOCKED":
+            await audit_logger.record_async(
+                "PROMPT_INJECTION_BLOCKED",
+                client_ip=_client_ip(request),
+                details={"source": "playbook_train", "reason": str(exc)[:200]},
+            )
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    persisted_pg = await db_store.upsert_playbook(entry.to_public_dict())
+    return {
+        "status": "trained_and_activated",
+        "persisted_postgresql": persisted_pg,
+        "playbook": entry.to_public_dict(),
+        "stats": playbook_rag_engine.stats(),
+    }
+
+
+@app.delete("/api/v1/playbooks/{code}")
+async def delete_custom_playbook_endpoint(
+    code: str,
+    _claims: dict[str, Any] | None = Depends(get_optional_user_claims),
+) -> dict[str, Any]:
+    """Remove a custom-trained playbook (core built-in playbooks are protected)."""
+    removed = playbook_rag_engine.delete_custom_playbook(code)
+    if not removed:
+        raise HTTPException(
+            status_code=404,
+            detail="Custom playbook not found (built-in playbooks cannot be deleted).",
+        )
+    await db_store.delete_playbook(code)
+    return {"status": "deleted", "code": code.strip().upper(), "stats": playbook_rag_engine.stats()}
+
+
+@app.post("/api/v1/feedback", status_code=status.HTTP_201_CREATED)
+async def submit_feedback_endpoint(
+    payload: FeedbackRequest,
+    _claims: dict[str, Any] | None = Depends(get_optional_user_claims),
+) -> dict[str, Any]:
+    """Human-in-the-Loop feedback queue (PII-masked; held for review before playbook promotion)."""
+    try:
+        record = playbook_rag_engine.record_feedback(
+            feedback_type=payload.feedback_type,
+            messages=payload.messages,
+            expected_verdict=payload.expected_verdict,
+            suggested_category=payload.suggested_category,
+            note=payload.note,
+            thread_id=payload.thread_id,
+        )
+    except PlaybookValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return {"status": "recorded_for_review", "feedback": record}
+
+
+@app.get("/api/v1/feedback")
+async def list_feedback_endpoint(limit: int = 50) -> list[dict[str, Any]]:
+    return playbook_rag_engine.list_feedback(limit=limit)
 
 
 @app.get("/api/v1/dashboard")
 async def dashboard_stats() -> dict[str, Any]:
-    return await db_store.get_dashboard_stats()
+    stats = await db_store.get_dashboard_stats()
+    stats["playbook_stats"] = playbook_rag_engine.stats()
+    return stats

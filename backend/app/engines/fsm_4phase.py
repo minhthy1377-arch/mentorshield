@@ -42,6 +42,7 @@ from app.engines.dual_llm_engine import (
     run_dual_llm_analysis_async,
     validate_and_ground_llm_output,
 )
+from app.engines.playbook_rag import PlaybookMatch, playbook_rag_engine
 from app.security.injection_guard import (
     enforce_independent_crosscheck,
     wrap_untrusted_chat,
@@ -295,10 +296,16 @@ def _run_classic_fsm(
         if not is_user_reply:
             for phase in (1, 2, 3, 4):
                 for phrase, reason in _PHASE_PATTERNS[phase]:
-                    if phrase in norm:
+                    pos = norm.find(phrase)
+                    if pos != -1:
                         # Avoid flagging corporate NDA ("giữ kín" inside explicit NDA/confidentiality agreement)
                         if phrase == "giu kin" and re.search(r"nda|hop dong bao mat|thoa thuan bao mat|ma nguon khach hang", norm):
                             continue
+                        # Avoid flagging negated Phase 4 demands ("không cần đứng tên", "không bao giờ hỏi mã OTP")
+                        if phase == 4:
+                            prefix = norm[max(0, pos - 40) : pos]
+                            if re.search(r"\bkhong\s+(?:can|phai|yeu\s+cau|bao\s+gio|thu\s+bat\s+ky|bat)\b", prefix):
+                                continue
                         seen_phases.add(phase)
                         msg_phases.append(phase)
                         if masked not in phase_evidence[phase]:
@@ -539,9 +546,29 @@ def _assemble_neuro_symbolic_result(
     behavioral: BehavioralAnalysisOutput,
     dual_llm: DualLLMCrossValidation,
     static_risk_score: int = 0,
+    playbook_matches: list[PlaybookMatch] | None = None,
 ) -> dict[str, Any]:
-    """Combine FSM 4-Phase + Behavioral Intelligence + Dual-LLM Cross-Validation + Layer 3 Guardrail."""
-    # Merge scam categories from Behavioral module + Dual-LLM
+    """Combine FSM 4-Phase + Behavioral Intelligence + Playbook RAG + Dual-LLM Cross-Validation + Layer 3 Guardrail."""
+    pb_matches = list(playbook_matches or [])
+    top_playbook = pb_matches[0] if pb_matches else None
+
+    # Calibrated Playbook RAG score with False-Positive dampening on transparent legitimate chats
+    playbook_score = 0
+    if top_playbook and top_playbook.suggested_score > 0:
+        has_strong_legit_counter = (
+            behavioral.counter_evidence_dampening >= 16
+            and int(fsm["fsm_score"]) < 35
+            and behavioral.high_severity_hits == 0
+            and len(top_playbook.trigger_hits) < 2
+        )
+        if not has_strong_legit_counter and (
+            len(top_playbook.trigger_hits) >= 1
+            or top_playbook.source == "custom"
+            or behavioral.counter_evidence_dampening < 12
+        ):
+            playbook_score = int(top_playbook.suggested_score)
+
+    # Merge scam categories from Behavioral module + Dual-LLM + Strongly Matched Playbooks
     cat_map: dict[str, dict[str, Any]] = {c["category"]: dict(c) for c in behavioral.scam_categories}
     for code in dual_llm.scam_categories:
         if code in SCAM_CATEGORY_META and code not in cat_map:
@@ -551,8 +578,19 @@ def _assemble_neuro_symbolic_result(
                 "label": meta["label"],
                 "severity": meta["severity"],
                 "confidence": dual_llm.consensus_confidence or 0.72,
-                "reason": "Phát hiện qua phân tích ngữ nghĩa & ý định Dual-LLM.",
+                "reason": "Phát hiện qua phân tích ngữ nghĩa và ý định hội thoại.",
                 "evidence": dual_llm.behavioral_evidence[0] if dual_llm.behavioral_evidence else "",
+            }
+    for pm in pb_matches:
+        if pm.suggested_score >= 44 and pm.scam_category in SCAM_CATEGORY_META and pm.scam_category not in cat_map:
+            meta = SCAM_CATEGORY_META[pm.scam_category]
+            cat_map[pm.scam_category] = {
+                "category": pm.scam_category,
+                "label": meta["label"],
+                "severity": meta["severity"],
+                "confidence": round(min(0.92, max(0.68, pm.similarity + 0.35)), 2),
+                "reason": pm.title,
+                "evidence": pm.trigger_hits[0] if pm.trigger_hits else (masked_messages[0][:140] if masked_messages else ""),
             }
     merged_categories = sorted(
         cat_map.values(),
@@ -608,16 +646,25 @@ def _assemble_neuro_symbolic_result(
         if s and normalize_vietnamese_chat(s) not in {normalize_vietnamese_chat(x) for x in missing_info}:
             missing_info.append(s)
 
-    # Multi-Factor Neuro-Symbolic Scoring (Section 8)
-    deterministic_score = max(int(fsm["fsm_score"]), int(behavioral.behavioral_risk_score), int(static_risk_score))
+    # Multi-Factor Neuro-Symbolic Scoring (Section 8) + Adaptive Playbook RAG
+    deterministic_score = max(
+        int(fsm["fsm_score"]),
+        int(behavioral.behavioral_risk_score),
+        int(static_risk_score),
+        playbook_score,
+    )
     effective_phase = max(int(fsm["current_phase"]), int(behavioral.suggested_phase))
+    if playbook_score >= 70 and top_playbook is not None:
+        effective_phase = max(effective_phase, 4 if top_playbook.severity == "CRITICAL" else 3)
     if dual_llm.consensus_phase and dual_llm.consensus_verdict in ("WARNING", "DANGER"):
         effective_phase = max(effective_phase, int(dual_llm.consensus_phase))
     effective_phase = max(1, min(4, effective_phase))
 
-    # Direct Phase 4 pivot or behavioral critical pivot (no longer requires Phases 1-3!)
-    effective_pivot = bool(fsm["pivot_detected"]) or (
-        behavioral.behavioral_risk_score >= 70 and behavioral.high_severity_hits >= 1
+    # Direct Phase 4 pivot or behavioral/playbook critical pivot (no longer requires Phases 1-3!)
+    effective_pivot = (
+        bool(fsm["pivot_detected"])
+        or (behavioral.behavioral_risk_score >= 70 and behavioral.high_severity_hits >= 1)
+        or (playbook_score >= 70 and top_playbook is not None and top_playbook.severity == "CRITICAL")
     )
 
     # False-positive protection before Layer 3 cross-check:
@@ -752,21 +799,54 @@ def _assemble_neuro_symbolic_result(
         },
     ]
 
+    # Merge Playbook RAG trigger phrases into highlights for X-Ray / Extension visibility
+    combined_highlights = list(fsm["highlights"])
+    existing_hl_phrases = {normalize_vietnamese_chat(str(h.get("phrase") or "")) for h in combined_highlights}
+    if playbook_score >= 52 and top_playbook is not None:
+        for hit in top_playbook.trigger_hits[:3]:
+            h_norm = normalize_vietnamese_chat(hit)
+            if h_norm and h_norm not in existing_hl_phrases:
+                existing_hl_phrases.add(h_norm)
+                combined_highlights.append(
+                    {
+                        "phrase": hit,
+                        "phase": 4 if top_playbook.severity == "CRITICAL" else 3,
+                        "reason": top_playbook.title,
+                    }
+                )
+
     # Calibrated Vietnamese explanation, safe actions & polite counter-questions
     default_why, default_questions = _default_explanation_and_questions(
         verdict=final_verdict,
         categories=category_codes,
-        highlights=fsm["highlights"],
+        highlights=combined_highlights,
         has_p3=fsm["has_p3"],
         evidence_status=evidence_status,
     )
+    use_playbook_text = (
+        final_verdict != "SAFE"
+        and playbook_score >= 52
+        and top_playbook is not None
+        and bool(top_playbook.risk_explanation)
+    )
     use_ai_text = bool(dual_llm.why_suspicious) and not crosscheck.prompt_injection_detected
-    why_suspicious = dual_llm.why_suspicious if use_ai_text else default_why
+    if use_ai_text:
+        why_suspicious = dual_llm.why_suspicious
+    elif use_playbook_text and top_playbook is not None:
+        why_suspicious = top_playbook.risk_explanation
+    else:
+        why_suspicious = default_why
 
     if final_verdict == "SAFE":
         counter_questions: list[str] = []
     elif use_ai_text and dual_llm.counter_questions:
         counter_questions = dual_llm.counter_questions[:3]
+    elif use_playbook_text and top_playbook is not None and top_playbook.counter_questions:
+        merged_qs = list(top_playbook.counter_questions)
+        for q in default_questions:
+            if q not in merged_qs:
+                merged_qs.append(q)
+        counter_questions = merged_qs[:3]
     else:
         counter_questions = default_questions
 
@@ -818,7 +898,7 @@ def _assemble_neuro_symbolic_result(
         "engine_mode": dual_llm.engine_mode,
         "prompt_injection_detected": crosscheck.prompt_injection_detected,
         "trust_timeline": timeline,
-        "highlights": fsm["highlights"],
+        "highlights": combined_highlights,
         "legal_risk_summary": why_suspicious,
         "counter_questions": counter_questions,
         "buddy_alert_text": buddy_alert_text,
@@ -835,6 +915,7 @@ def _assemble_neuro_symbolic_result(
         "safe_actions": safe_actions,
         "behavior_timeline": behavioral.behavior_timeline,
         "multi_turn_summary": behavioral.multi_turn_summary,
+        "matched_playbooks": [m.to_public_dict() for m in pb_matches],
         "dual_llm_verification": dual_llm_verification,
     }
 
@@ -856,6 +937,11 @@ async def analyze_thread_async(
     masked_messages, transcript = _build_masked_transcript(messages, prior_masked_messages)
     fsm = _run_classic_fsm(messages, prior_masked_messages=prior_masked_messages)
     behavioral = analyze_behavioral_context(messages, prior_masked_messages=prior_masked_messages)
+    rag_context_msgs: list[dict[str, Any]] = [
+        {"sender": "mentor", "text": p} for p in (prior_masked_messages or []) if str(p or "").strip()
+    ] + list(messages)
+    playbook_matches = playbook_rag_engine.retrieve(rag_context_msgs, top_k=3)
+    playbook_ref = playbook_rag_engine.build_llm_reference_block(playbook_matches)
 
     g_key = gemini_api_key if gemini_api_key is not None else settings.gemini_api_key
     g_model = gemini_model or settings.gemini_model
@@ -875,6 +961,7 @@ async def analyze_thread_async(
         timeout_s=llm_timeout_s,
         behavioral_risk_score=behavioral.behavioral_risk_score,
         counter_evidence_count=len(behavioral.counter_evidence),
+        playbook_reference=playbook_ref,
     )
 
     return _assemble_neuro_symbolic_result(
@@ -885,6 +972,7 @@ async def analyze_thread_async(
         behavioral=behavioral,
         dual_llm=dual_llm,
         static_risk_score=static_risk_score,
+        playbook_matches=playbook_matches,
     )
 
 
@@ -905,6 +993,11 @@ def analyze_thread(
     masked_messages, transcript = _build_masked_transcript(messages, prior_masked_messages)
     fsm = _run_classic_fsm(messages, prior_masked_messages=prior_masked_messages)
     behavioral = analyze_behavioral_context(messages, prior_masked_messages=prior_masked_messages)
+    rag_context_msgs: list[dict[str, Any]] = [
+        {"sender": "mentor", "text": p} for p in (prior_masked_messages or []) if str(p or "").strip()
+    ] + list(messages)
+    playbook_matches = playbook_rag_engine.retrieve(rag_context_msgs, top_k=3)
+    playbook_ref = playbook_rag_engine.build_llm_reference_block(playbook_matches)
 
     api_key = gemini_api_key if gemini_api_key is not None else os.getenv("GEMINI_API_KEY", "")
     q_key = groq_api_key if groq_api_key is not None else ("" if gemini_api_key == "" else os.getenv("GROQ_API_KEY", ""))
@@ -949,6 +1042,7 @@ def analyze_thread(
             behavioral=behavioral,
             dual_llm=dual_llm,
             static_risk_score=static_risk_score,
+            playbook_matches=playbook_matches,
         )
 
     # Otherwise execute the async parallel Dual-LLM pipeline cleanly if outside an active event loop
@@ -971,6 +1065,7 @@ def analyze_thread(
                 timeout_s=gemini_timeout_s,
                 behavioral_risk_score=behavioral.behavioral_risk_score,
                 counter_evidence_count=len(behavioral.counter_evidence),
+                playbook_reference=playbook_ref,
             )
         )
     else:
@@ -991,4 +1086,5 @@ def analyze_thread(
         behavioral=behavioral,
         dual_llm=dual_llm,
         static_risk_score=static_risk_score,
+        playbook_matches=playbook_matches,
     )

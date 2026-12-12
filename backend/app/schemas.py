@@ -72,3 +72,24 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: Literal["bearer"] = "bearer"
     user: UserPublic
+
+
+class TrainPlaybookRequest(BaseModel):
+    code: str | None = Field(default=None, max_length=64)
+    title: str = Field(..., min_length=6, max_length=200)
+    scam_category: str = Field(..., min_length=3, max_length=64)
+    severity: Literal["MEDIUM", "HIGH", "CRITICAL"] = "HIGH"
+    trigger_patterns: list[str] = Field(..., min_length=1, max_length=25)
+    context_patterns: list[str] = Field(default_factory=list, max_length=25)
+    example_utterances: list[str] = Field(default_factory=list, max_length=15)
+    risk_explanation: str = Field(..., min_length=12, max_length=500)
+    counter_questions: list[str] = Field(default_factory=list, max_length=4)
+
+
+class FeedbackRequest(BaseModel):
+    feedback_type: Literal["missed_scam", "false_positive", "confirmed_scam"]
+    messages: list[str] = Field(..., min_length=1, max_length=30)
+    expected_verdict: Literal["SAFE", "WARNING", "DANGER"]
+    suggested_category: str | None = Field(default=None, max_length=64)
+    note: str = Field(default="", max_length=400)
+    thread_id: str | None = Field(default=None, max_length=64)

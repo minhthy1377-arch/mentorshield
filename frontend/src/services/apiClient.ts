@@ -170,13 +170,9 @@ export async function listThreadsApi(): Promise<{ data: MentorThreadSummary[]; m
     const res = await fetch("/api/v1/threads");
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as MentorThreadSummary[];
-    if (data.length === 0) {
-      // Fall back to pre-seeded threads if live backend is freshly started & empty
-      return { data: loadLocalThreads(), mode: "live" };
-    }
     return { data, mode: "live" };
   } catch {
-    return { data: loadLocalThreads(), mode: "mock" };
+    return { data: [], mode: "mock" };
   }
 }
 
