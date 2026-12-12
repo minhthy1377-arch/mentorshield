@@ -232,7 +232,7 @@
       highlights.push({
         phrase: p4[0],
         phase: 4,
-        reason: "Dấu hiệu Điểm gãy Pha 4 / lừa đảo chuyển tiền gấp",
+        reason: "Dấu hiệu lừa đảo tài chính / yêu cầu rủi ro cao",
       });
     }
     if (p4) {
@@ -261,11 +261,11 @@
         engine_mode: "EXTENSION_LOCAL_FALLBACK",
         highlights,
         legal_risk_summary:
-          "Xuất hiện tín hiệu cô lập thông tin (Pha 3). Hãy hỏi thêm bạn bè hoặc giảng viên trước khi làm bước tiếp theo.",
+          "Xuất hiện dấu hiệu cô lập thông tin. Hãy hỏi thêm bạn bè hoặc giảng viên trước khi làm bước tiếp theo.",
         counter_questions: [
           "Dự án này em xin phép trao đổi thêm với bạn cùng nhóm để phối hợp tốt hơn nhé anh.",
         ],
-        buddy_alert_text: "[MentorShield Local] Phát hiện tín hiệu cô lập Pha 3 trong đoạn chat.",
+        buddy_alert_text: "[MentorShield] Phát hiện dấu hiệu cô lập thông tin trong đoạn chat.",
       };
     }
     return {
@@ -276,7 +276,7 @@
       engine_mode: "EXTENSION_LOCAL_FALLBACK",
       highlights: [],
       legal_risk_summary:
-        "Chưa phát hiện dấu hiệu Điểm gãy Pha 4 hay yêu cầu rủi ro tài chính/kỹ thuật bất thường.",
+        "Chưa phát hiện dấu hiệu lừa đảo hay yêu cầu rủi ro tài chính/kỹ thuật bất thường.",
       counter_questions: [],
       buddy_alert_text: "",
     };
@@ -308,7 +308,7 @@
     sub.style.cssText = "margin-top:6px;color:#cbd5e1;font-size:12px;";
     sub.textContent =
       subtitleText ||
-      "Đang phân tích 4 Pha (PII Masking + FSM + Gemini Flash)... Đối phương hoàn toàn không biết.";
+      "Đang kiểm tra dấu hiệu lừa đảo trong hội thoại... Đối phương hoàn toàn không biết.";
     card.append(row, sub);
     document.body.appendChild(card);
   }
@@ -324,10 +324,8 @@
       verdict === "DANGER"
         ? "🔴 NGUY HIỂM — PHÁT HIỆN BẪY LỪA ĐẢO"
         : verdict === "WARNING"
-          ? (Number(data.current_phase) === 3
-              ? "🟠 CẢNH BÁO CÔ LẬP PHA 3"
-              : "🟡 LƯU Ý — CẦN KIỂM CHỨNG THÊM")
-          : "🟢 AN TOÀN — CHƯA CÓ DẤU HIỆU LỪA ĐẢO";
+          ? "🟠 CẢNH BÁO — PHÁT HIỆN DẤU HIỆU ĐÁNG NGỜ"
+          : "🟢 AN TOÀN — CHƯA CÓ DẤU HIỆU ĐÁNG NGỜ";
 
     const card = document.createElement("div");
     card.id = CARD_ID;
@@ -356,13 +354,16 @@
 
     const scorePill = document.createElement("span");
     scorePill.style.cssText = "background:#1e293b;padding:2px 8px;border-radius:6px;font-weight:700;";
-    scorePill.textContent = `Điểm rủi ro: ${data.risk_score ?? 0}/100`;
+    scorePill.textContent = `Mức rủi ro: ${data.risk_score ?? 0}/100`;
     meta.appendChild(scorePill);
 
-    const phasePill = document.createElement("span");
-    phasePill.style.cssText = "background:#1e293b;padding:2px 8px;border-radius:6px;";
-    phasePill.textContent = `Pha ${data.current_phase ?? 1}/4`;
-    meta.appendChild(phasePill);
+    if (data.evidence_status && data.evidence_status !== "SUFFICIENT_EVIDENCE") {
+      const evPill = document.createElement("span");
+      evPill.style.cssText = "background:#78350f;color:#fde68a;padding:2px 8px;border-radius:6px;";
+      evPill.textContent =
+        data.evidence_status === "INSUFFICIENT_EVIDENCE" ? "Thiếu bằng chứng" : "Cần thêm ngữ cảnh";
+      meta.appendChild(evPill);
+    }
 
     if (scannedLinesCount && scannedLinesCount > 1) {
       const cntPill = document.createElement("span");
@@ -371,25 +372,45 @@
       meta.appendChild(cntPill);
     }
 
-    if (data.value_ratio && Number(data.value_ratio) > 0) {
-      const ratioPill = document.createElement("span");
-      ratioPill.style.cssText = "background:#881337;color:#fecdd3;padding:2px 8px;border-radius:6px;font-weight:700;";
-      ratioPill.textContent = `Nhảy vọt ${data.value_ratio}x`;
-      meta.appendChild(ratioPill);
-    }
-
     if (data.prompt_injection_detected) {
       const piPill = document.createElement("span");
       piPill.style.cssText = "background:#7c2d12;color:#fed7aa;padding:2px 8px;border-radius:6px;font-weight:700;";
-      piPill.textContent = "Đã chặn Prompt Injection";
+      piPill.textContent = "Đã chặn nội dung đánh lừa hệ thống";
       meta.appendChild(piPill);
     }
     card.appendChild(meta);
 
     const summary = document.createElement("div");
     summary.style.cssText = "margin-top:10px;color:#e2e8f0;font-size:12px;";
-    summary.textContent = data.legal_risk_summary || "";
+    summary.textContent = data.why_suspicious || data.legal_risk_summary || "";
     card.appendChild(summary);
+
+    const categories = Array.isArray(data.scam_categories) ? data.scam_categories : [];
+    const tactics = Array.isArray(data.psychological_tactics) ? data.psychological_tactics : [];
+    if (categories.length > 0 || tactics.length > 0) {
+      const behBox = document.createElement("div");
+      behBox.style.cssText =
+        "margin-top:8px;background:#020617;border:1px solid #312e81;border-radius:10px;padding:8px 10px;";
+      if (categories.length > 0) {
+        const catEl = document.createElement("div");
+        catEl.style.cssText = "font-size:11px;color:#fda4af;";
+        catEl.textContent = `⚠️ Hành vi: ${categories
+          .slice(0, 3)
+          .map((c) => c.label || c.category)
+          .join(" • ")}`;
+        behBox.appendChild(catEl);
+      }
+      if (tactics.length > 0) {
+        const tacEl = document.createElement("div");
+        tacEl.style.cssText = "font-size:11px;color:#fcd34d;margin-top:3px;";
+        tacEl.textContent = `🧠 Tâm lý: ${tactics
+          .slice(0, 3)
+          .map((t) => `${t.label || t.tactic} (${Math.round((t.confidence || 0.6) * 100)}%)`)
+          .join(" • ")}`;
+        behBox.appendChild(tacEl);
+      }
+      card.appendChild(behBox);
+    }
 
     const highlights = Array.isArray(data.highlights) ? data.highlights : [];
     if (highlights.length > 0) {
@@ -403,7 +424,7 @@
       highlights.slice(0, 6).forEach((hl) => {
         const line = document.createElement("div");
         line.style.cssText = "font-size:11.5px;color:#fde68a;margin-top:2px;";
-        line.textContent = `• [Pha ${hl.phase}] "${hl.phrase}" — ${hl.reason}`;
+        line.textContent = `• "${hl.phrase}" — ${hl.reason}`;
         hlBox.appendChild(line);
       });
       card.appendChild(hlBox);
@@ -479,7 +500,8 @@
 
     const privacyNote = document.createElement("div");
     privacyNote.style.cssText = "font-size:10.5px;color:#64748b;margin-top:8px;";
-    privacyNote.textContent = `🔒 ${data.engine_mode || "HYBRID"} • Đã tự che SĐT/STK/CCCD/OTP • Đối phương không thấy thẻ này.`;
+    privacyNote.textContent =
+      "🔒 Đã tự ẩn thông tin cá nhân nhạy cảm • Đối phương không thấy thẻ này.";
     card.appendChild(privacyNote);
     document.body.appendChild(card);
   }

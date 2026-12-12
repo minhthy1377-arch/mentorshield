@@ -16,4 +16,6 @@ samples/generated/
 *.log
 *.db
 *.sqlite*
+*.session
+*.session-journal
 .DS_Store

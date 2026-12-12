@@ -21,21 +21,27 @@ scanBtn?.addEventListener("click", () => {
   if (!text || !resultEl) return;
   resultEl.style.display = "block";
   resultEl.style.borderColor = "#38bdf8";
-  resultEl.textContent = "Đang phân tích 4 Pha (PII Masked)...";
+  resultEl.textContent = "Đang phân tích hội thoại...";
 
   chrome.runtime.sendMessage({ type: "ANALYZE_TEXT", text, pageUrl: "popup" }, (resp) => {
     if (!resp || !resp.ok) {
       resultEl.style.borderColor = "#f59e0b";
-      resultEl.textContent = "Không kết nối được Backend http://127.0.0.1:8000.";
+      resultEl.textContent = "Không kết nối được máy chủ phân tích cục bộ.";
       return;
     }
     const d = resp.data;
     resultEl.style.borderColor =
       d.verdict === "DANGER" ? "#f43f5e" : d.verdict === "WARNING" ? "#f59e0b" : "#10b981";
+    const verdictLabel =
+      d.verdict === "DANGER"
+        ? "🔴 NGUY HIỂM — PHÁT HIỆN BẪY LỪA ĐẢO"
+        : d.verdict === "WARNING"
+          ? "🟠 CẢNH BÁO — PHÁT HIỆN DẤU HIỆU ĐÁNG NGỜ"
+          : "🟢 AN TOÀN — CHƯA CÓ DẤU HIỆU ĐÁNG NGỜ";
     const lines = [
-      `Kết quả: ${d.verdict} (${d.risk_score}/100 | Pha ${d.current_phase}/4)`,
-      d.value_ratio ? `Nhảy vọt: ${d.value_ratio}x` : "",
-      d.legal_risk_summary || "",
+      verdictLabel,
+      `Mức rủi ro: ${d.risk_score ?? 0}/100`,
+      d.why_suspicious || d.legal_risk_summary || "",
     ].filter(Boolean);
     resultEl.textContent = lines.join("\n");
   });

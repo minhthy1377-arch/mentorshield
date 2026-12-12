@@ -257,7 +257,7 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
                 }}
                 className="rounded-lg bg-rose-500/15 px-2.5 py-1.5 text-xs font-semibold text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/25"
               >
-                Mẫu Long-Con Pha 1→4
+                Mẫu kịch bản lừa đảo
               </button>
               <button
                 type="button"
@@ -294,7 +294,7 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
                 rows={7}
                 value={chatText}
                 onChange={(e) => setChatText(e.target.value)}
-                placeholder="Dán tin nhắn Pha 1, Pha 2, Pha 3, Pha 4..."
+                placeholder="Dán nội dung cuộc trò chuyện cần kiểm tra..."
                 className="w-full rounded-lg border border-slate-700 bg-slate-950 p-3 text-xs leading-relaxed text-slate-100 focus:border-rose-500 focus:outline-none"
               />
             </div>
@@ -338,7 +338,7 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
               onClick={() => void handleAnalyzeChat()}
               className="w-full rounded-xl bg-rose-600 py-2.5 text-sm font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
             >
-              {loadingChat ? "Đang phân tích 4 Pha..." : "Phân tích Điểm gãy 4 Pha"}
+              {loadingChat ? "Đang phân tích hội thoại..." : "Phân tích hội thoại"}
             </button>
           </div>
 
@@ -369,29 +369,142 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
                       />
                       <span className="text-base font-bold text-white">
                         {chatResult.verdict === "DANGER"
-                          ? "ĐIỂM GÃY PHA 4 — NGUY HIỂM"
+                          ? "NGUY HIỂM — PHÁT HIỆN BẪY LỪA ĐẢO"
                           : chatResult.verdict === "WARNING"
-                            ? "CẢNH BÁO CÔ LẬP PHA 3"
-                            : "AN TOÀN — CHƯA CÓ ĐIỂM GÃY"}
+                            ? "CẢNH BÁO — PHÁT HIỆN DẤU HIỆU ĐÁNG NGỜ"
+                            : "AN TOÀN — CHƯA CÓ DẤU HIỆU ĐÁNG NGỜ"}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 text-xs font-mono">
-                      {chatResult.value_ratio > 0 && (
-                        <span className="rounded bg-rose-500/20 px-2 py-1 text-rose-200">
-                          Nhảy vọt {chatResult.value_ratio}x
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
+                      {chatResult.evidence_status && chatResult.evidence_status !== "SUFFICIENT_EVIDENCE" && (
+                        <span className="rounded bg-amber-500/20 px-2 py-1 text-amber-200">
+                          {chatResult.evidence_status === "INSUFFICIENT_EVIDENCE"
+                            ? "Thiếu bằng chứng"
+                            : "Cần thêm ngữ cảnh"}
                         </span>
                       )}
                       <span className="rounded bg-slate-900 px-2.5 py-1 font-bold text-white">
-                        {chatResult.risk_score}/100
+                        Mức rủi ro: {chatResult.risk_score}/100
                       </span>
                     </div>
                   </div>
                   <p className="mt-2 text-xs leading-relaxed text-slate-200">
-                    {chatResult.legal_risk_summary}
+                    {chatResult.why_suspicious || chatResult.legal_risk_summary}
                   </p>
                 </div>
 
-                {/* 4-Phase Timeline */}
+                {/* User-Friendly Behavioral Analysis Panel (NO internal AI/engine metadata exposed!) */}
+                {((chatResult.scam_categories && chatResult.scam_categories.length > 0) ||
+                  (chatResult.psychological_tactics && chatResult.psychological_tactics.length > 0) ||
+                  (chatResult.counter_evidence && chatResult.counter_evidence.length > 0) ||
+                  (chatResult.safe_actions && chatResult.safe_actions.length > 0)) && (
+                  <div className="space-y-3 rounded-xl border border-indigo-500/30 bg-slate-900/80 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-indigo-300">
+                        Phân tích hành vi & dấu hiệu đáng ngờ
+                      </h3>
+                    </div>
+
+                    {chatResult.scam_categories && chatResult.scam_categories.length > 0 && (
+                      <div>
+                        <div className="mb-1.5 text-[11px] font-semibold text-slate-400">
+                          Nhóm hành vi đáng chú ý
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {chatResult.scam_categories.map((cat) => (
+                            <span
+                              key={cat.category}
+                              className="rounded-md border border-rose-500/30 bg-rose-500/10 px-2 py-0.5 text-[11px] text-rose-200"
+                              title={cat.reason}
+                            >
+                              {cat.label} ({Math.round(cat.confidence * 100)}%)
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {chatResult.psychological_tactics && chatResult.psychological_tactics.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-semibold text-slate-400">
+                          Cách tác động tâm lý
+                        </div>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {chatResult.psychological_tactics.slice(0, 6).map((t, idx) => (
+                            <div
+                              key={`${t.tactic}-${idx}`}
+                              className="rounded-lg border border-amber-500/25 bg-slate-950 p-2.5 text-[11px]"
+                            >
+                              <div className="flex items-center justify-between font-semibold text-amber-300">
+                                <span>{t.label}</span>
+                                <span className="font-mono">{Math.round(t.confidence * 100)}%</span>
+                              </div>
+                              <p className="mt-0.5 text-slate-300">{t.reason}</p>
+                              {t.evidence && (
+                                <p className="mt-1 italic text-slate-400">"{t.evidence}"</p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {chatResult.behavior_timeline && chatResult.behavior_timeline.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="text-[11px] font-semibold text-slate-400">
+                          Diễn biến đáng chú ý theo thời gian
+                        </div>
+                        {chatResult.behavior_timeline.slice(0, 5).map((item, idx) => (
+                          <div
+                            key={idx}
+                            className="rounded border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-[11px] text-slate-300"
+                          >
+                            <span className="font-mono text-sky-300">
+                              [{item.timestamp}]
+                            </span>{" "}
+                            "{item.excerpt}"
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {chatResult.counter_evidence && chatResult.counter_evidence.length > 0 && (
+                        <div className="rounded-lg border border-emerald-500/25 bg-emerald-950/20 p-2.5 text-[11px]">
+                          <div className="font-semibold text-emerald-300">
+                            Dấu hiệu hợp pháp / minh bạch
+                          </div>
+                          <ul className="mt-1 space-y-1 text-emerald-100/90">
+                            {chatResult.counter_evidence.map((ce, idx) => (
+                              <li key={idx}>• {ce}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                      {chatResult.safe_actions && chatResult.safe_actions.length > 0 && (
+                        <div className="rounded-lg border border-sky-500/25 bg-sky-950/20 p-2.5 text-[11px]">
+                          <div className="font-semibold text-sky-300">
+                            Đề xuất hành động an toàn
+                          </div>
+                          <ul className="mt-1 space-y-1 text-sky-100/90">
+                            {chatResult.safe_actions.map((act, idx) => (
+                              <li key={idx}>• {act}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+
+                    {chatResult.missing_information && chatResult.missing_information.length > 0 && (
+                      <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 text-[11px] text-slate-400">
+                        <span className="font-semibold text-slate-300">Thông tin cần kiểm chứng thêm: </span>
+                        {chatResult.missing_information.join(" • ")}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Progression Overview (plain labels, NO "Pha x/x") */}
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                   {chatResult.trust_timeline.map((step) => (
                     <div
@@ -402,8 +515,7 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
                           : PHASE_STYLES[step.phase]
                       }`}
                     >
-                      <div className="font-bold">Pha {step.phase}</div>
-                      <div className="mt-0.5 font-medium">{step.label}</div>
+                      <div className="font-bold">{step.label}</div>
                       <div className="mt-1.5 line-clamp-2 text-[11px] opacity-85">
                         {step.evidence}
                       </div>
@@ -414,7 +526,7 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
                 {/* X-Ray Highlighted Text (XSS-safe pure React splitting) */}
                 <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
                   <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                    X-Ray Cụm từ gài bẫy (Pha 3–4)
+                    Các cụm từ đáng chú ý trong hội thoại
                   </h3>
                   <div className="whitespace-pre-line rounded-lg bg-slate-950 p-3 text-xs leading-relaxed text-slate-200">
                     <XRayText text={chatText} highlights={chatResult.highlights} />
@@ -466,8 +578,8 @@ export const AnalyzePage: React.FC<AnalyzePageProps> = ({ onModeChange }) => {
               </>
             ) : (
               <div className="flex h-72 flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 bg-slate-900/30 p-6 text-center text-sm text-slate-400">
-                Chọn 1 mẫu kịch bản ở bên trái hoặc dán đoạn chat của Mentor rồi bấm{" "}
-                <strong className="mt-1 text-slate-200">Phân tích Điểm gãy 4 Pha</strong>.
+                Chọn 1 mẫu kịch bản ở bên trái hoặc dán đoạn hội thoại rồi bấm{" "}
+                <strong className="mt-1 text-slate-200">Phân tích hội thoại</strong>.
               </div>
             )}
           </div>

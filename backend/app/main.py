@@ -18,7 +18,7 @@ from app.db_store import (
     db_store,
     prepare_asyncpg_pool_kwargs,
 )
-from app.engines.fsm_4phase import analyze_thread, extract_amount_vnd
+from app.engines.fsm_4phase import analyze_thread, analyze_thread_async, extract_amount_vnd
 from app.engines.static_scanner import scan_artifact_bytes, scan_url
 from app.schemas import (
     AnalyzeThreadRequest,
@@ -158,6 +158,8 @@ async def health() -> dict[str, Any]:
         "status": "ok",
         "security_layer": "hardened",
         "gemini_model": settings.gemini_model,
+        "groq_model": settings.groq_model,
+        "dual_llm_enabled": settings.dual_llm_enabled and bool(settings.groq_api_key.strip()),
         "postgres_connected": db_store.is_postgres_connected,
         "telegram_configured": bool(settings.telegram_bot_token.strip()),
     }
@@ -302,11 +304,16 @@ async def analyze_thread_endpoint(
 ) -> dict[str, Any]:
     safe_alias = mask_pii_text(payload.mentor_alias)
     msg_dicts = [m.model_dump() for m in payload.messages]
-    result = analyze_thread(
+    prior_masked = await db_store.get_thread_prior_masked_messages(payload.thread_id, limit=12)
+    result = await analyze_thread_async(
         msg_dicts,
         mentor_alias=safe_alias,
         gemini_api_key=settings.gemini_api_key,
         gemini_model=settings.gemini_model,
+        groq_api_key=settings.groq_api_key,
+        groq_model=settings.groq_model,
+        dual_llm_enabled=settings.dual_llm_enabled,
+        prior_masked_messages=prior_masked,
     )
     if result["prompt_injection_detected"]:
         await audit_logger.record_async(
@@ -366,11 +373,16 @@ async def analyze_screenshot_endpoint(
     messages = [{"timestamp": f"Mốc {i + 1}", "sender": "mentor", "text": ln, "amount_vnd": 0} for i, ln in enumerate(lines)]
 
     safe_alias = mask_pii_text(mentor_alias)
-    result = analyze_thread(
+    prior_masked = await db_store.get_thread_prior_masked_messages(thread_id, limit=12)
+    result = await analyze_thread_async(
         messages,
         mentor_alias=safe_alias,
         gemini_api_key=settings.gemini_api_key,
         gemini_model=settings.gemini_model,
+        groq_api_key=settings.groq_api_key,
+        groq_model=settings.groq_model,
+        dual_llm_enabled=settings.dual_llm_enabled,
+        prior_masked_messages=prior_masked,
     )
     if result["prompt_injection_detected"]:
         await audit_logger.record_async(

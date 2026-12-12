@@ -23,6 +23,13 @@ def _parse_int(env_key: str, default: int) -> int:
         return default
 
 
+def _parse_bool(env_key: str, default: bool) -> bool:
+    raw = os.getenv(env_key, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes", "on")
+
+
 def _parse_cors_origins(raw: str) -> tuple[str, ...]:
     origins = tuple(origin.strip() for origin in raw.split(",") if origin.strip())
     # Never allow wildcard '*' when allow_credentials=True (OWASP strict CORS)
@@ -38,6 +45,9 @@ class Settings:
     )
     gemini_api_key: str = os.getenv("GEMINI_API_KEY", "")
     gemini_model: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+    groq_api_key: str = os.getenv("GROQ_API_KEY", "")
+    groq_model: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+    dual_llm_enabled: bool = _parse_bool("DUAL_LLM_ENABLED", True)
     jwt_secret: str = os.getenv(
         "JWT_SECRET",
         "mentorshield-dev-secret-change-me-in-production-32bytes",
@@ -51,6 +61,9 @@ class Settings:
     rate_limit_window_seconds: int = _parse_int("RATE_LIMIT_WINDOW_SECONDS", 60)
     telegram_bot_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     default_buddy_chat_id: str = os.getenv("DEFAULT_BUDDY_CHAT_ID", "")
+    telegram_api_id: int = _parse_int("TELEGRAM_API_ID", 0)
+    telegram_api_hash: str = os.getenv("TELEGRAM_API_HASH", "")
+    telegram_session_name: str = os.getenv("TELEGRAM_SESSION_NAME", "mentorshield_local")
 
 
 def get_settings() -> Settings:

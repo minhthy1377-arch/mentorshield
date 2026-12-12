@@ -329,6 +329,24 @@ class HybridDatabaseStore:
             return None
         return {k: v for k, v in thread.items() if k != "user_id"}
 
+    async def get_thread_prior_masked_messages(self, thread_id: str | None, *, limit: int = 12) -> list[str]:
+        """Return prior PII-masked text snippets strictly isolated to `thread_id` (never mixes threads)."""
+        if not thread_id:
+            return []
+        detail = await self.get_thread(thread_id)
+        if not detail:
+            return []
+        lines: list[str] = []
+        for ev in detail.get("events", []):
+            mc = str(ev.get("masked_content") or "").strip()
+            if not mc:
+                continue
+            for ln in mc.splitlines():
+                clean = ln.strip()
+                if clean:
+                    lines.append(clean)
+        return lines[-limit:]
+
     # ------------------------------------------------------------------
     # Community Threat Intel (`artifact_intel`)
     # ------------------------------------------------------------------
